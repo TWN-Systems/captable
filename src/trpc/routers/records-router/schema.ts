@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IDENTIFIER_STATUSES, OFFICER_ROLES, OBLIGATION_STATUSES, parseRecordDate } from "../../../lib/business-records/rules";
+import { IDENTIFIER_STATUSES, OFFICER_ROLES, DIRECTOR_DESIGNATIONS, OBLIGATION_STATUSES, parseRecordDate } from "../../../lib/business-records/rules";
 import { isValidAbn, isValidAcn } from "../../../lib/tax-ids";
 
 const text = z.string().trim().min(1).max(200);
@@ -11,8 +11,27 @@ export const officerSchema = z.object({
   appointedAt: recordDateSchema,
   residenceCountry: z.string().trim().regex(/^[A-Z]{2}$/, "Use a two-letter country code").optional(),
   addressForService: optionalText,
+  designation: z.enum(DIRECTOR_DESIGNATIONS).optional(),
+  consentStatus: z.enum(["not_recorded", "pending", "on_file"]).default("not_recorded"),
+  consentReference: optionalText,
+  directorIdConfirmed: z.boolean().default(false),
+  appointingDirectorId: z.string().min(1).max(100).optional(),
   email: z.union([z.string().trim().email().max(254), z.literal("")]).optional(),
-}).strict();
+}).strict().superRefine((input, ctx) => {
+  if (input.role === "alternate_director" && !input.appointingDirectorId) ctx.addIssue({ code: "custom", path: ["appointingDirectorId"], message: "Select the appointing director" });
+  if (input.role !== "alternate_director" && input.appointingDirectorId) ctx.addIssue({ code: "custom", path: ["appointingDirectorId"], message: "Only alternate directors have an appointing director" });
+  if (input.designation && input.designation !== "none" && !["director", "alternate_director"].includes(input.role)) ctx.addIssue({ code: "custom", path: ["designation"], message: "Governance designations apply to director appointments" });
+  if (input.consentStatus === "on_file" && !input.consentReference?.trim()) ctx.addIssue({ code: "custom", path: ["consentReference"], message: "Record the signed consent evidence reference" });
+});
+
+export const officerEvidenceSchema = z.object({
+  id: text,
+  consentStatus: z.enum(["not_recorded", "pending", "on_file"]),
+  consentReference: optionalText,
+  directorIdConfirmed: z.boolean(),
+}).strict().superRefine((input, ctx) => {
+  if (input.consentStatus === "on_file" && !input.consentReference?.trim()) ctx.addIssue({ code: "custom", path: ["consentReference"], message: "Record the signed consent evidence reference" });
+});
 
 export const identifierSchema = z.object({
   type: z.enum(["abn", "acn", "gst", "ein", "state_tax", "state_registration", "other"]),

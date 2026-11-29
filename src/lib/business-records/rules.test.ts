@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { identifierTypesFor, obligationGuidance, parseRecordDate, toCsv } from "./rules";
-import { officerSchema, identifierSchema, obligationSchema } from "../../trpc/routers/records-router/schema";
+import { identifierTypesFor, obligationGuidance, officeholderGuidance, ROLE_LABELS, parseRecordDate, toCsv } from "./rules";
+import { officerSchema, officerEvidenceSchema, identifierSchema, obligationSchema } from "../../trpc/routers/records-router/schema";
 
 describe("business records", () => {
   it("offers AU identifiers without invented BRN or personal TFN", () => {
@@ -24,6 +24,35 @@ describe("business records", () => {
     expect(officerSchema.safeParse({ name: "A", role: "director", appointedAt: "2026-01-01", email: "bad" }).success).toBe(false);
     expect(officerSchema.safeParse({ name: "A", role: "director" }).success).toBe(false);
     expect(officerSchema.safeParse({ name: "A", role: "director", appointedAt: "2026-01-01" }).success).toBe(true);
+  });
+  it("distinguishes ASIC offices and non-officeholder roles", () => {
+    expect(ROLE_LABELS.secretary).toBe("Company secretary");
+    expect(ROLE_LABELS.registered_agent).toContain("not a company officeholder");
+    expect(officeholderGuidance("AU")?.note).toContain("at least three directors");
+    expect(officeholderGuidance("US")).toBeNull();
+  });
+  it("requires an appointing director for an alternate", () => {
+    const row = { name: "A", role: "alternate_director", appointedAt: "2026-01-01" };
+    expect(officerSchema.safeParse(row).success).toBe(false);
+    expect(officerSchema.safeParse({ ...row, appointingDirectorId: "director-one" }).success).toBe(true);
+  });
+  it("rejects appointing directors on ordinary secretary appointments", () => {
+    expect(officerSchema.safeParse({ name: "A", role: "secretary", appointedAt: "2026-01-01", appointingDirectorId: "director-one" }).success).toBe(false);
+  });
+  it("requires evidence for signed consent on file", () => {
+    const row = { name: "A", role: "secretary", appointedAt: "2026-01-01", consentStatus: "on_file" };
+    expect(officerSchema.safeParse(row).success).toBe(false);
+    expect(officerSchema.safeParse({ ...row, consentReference: "Signed consent in board folder" }).success).toBe(true);
+  });
+  it("keeps governance designation separate from secretary office", () => {
+    expect(officerSchema.safeParse({ name: "A", role: "secretary", appointedAt: "2026-01-01", designation: "chair" }).success).toBe(false);
+    expect(officerSchema.safeParse({ name: "A", role: "director", appointedAt: "2026-01-01", designation: "chair" }).success).toBe(true);
+  });
+  it("supports consent evidence updates without accepting unreferenced claims", () => {
+    const row = { id: "officer-one", consentStatus: "pending", directorIdConfirmed: false };
+    expect(officerEvidenceSchema.safeParse(row).success).toBe(true);
+    expect(officerEvidenceSchema.safeParse({ ...row, consentStatus: "on_file" }).success).toBe(false);
+    expect(officerEvidenceSchema.safeParse({ ...row, consentStatus: "on_file", consentReference: "Signed consent" }).success).toBe(true);
   });
   it("requires a confirmed source and deadline for reminders", () => {
     const reminder = { title: "Annual review", dueAt: "2026-12-01" };

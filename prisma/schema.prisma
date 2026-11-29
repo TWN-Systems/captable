@@ -1179,8 +1179,15 @@ model CompanyOfficer {
   id                String    @id @default(cuid())
   companyId         String
   name              String
-  /// director | secretary | officer | trustee | shareholder | other
+  /// Company office or separate business role; see OFFICER_ROLES and ROLE_LABELS.
   role              String    @default("director")
+  designation       String?
+  consentStatus     String    @default("not_recorded")
+  consentReference  String?
+  directorIdConfirmed Boolean @default(false)
+  appointingDirectorId String?
+  // Linked/scoped by records-router; SQL migration adds the self-FK. Prisma relationMode
+  // cannot represent this cyclic relation with the supported Postgres referential actions.
   appointedAt       DateTime?
   resignedAt        DateTime?
   residenceCountry  String?
@@ -1192,6 +1199,7 @@ model CompanyOfficer {
   company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
+  @@index([appointingDirectorId])
 }
 
 /// A manually confirmed deadline, with its source notice/adviser and retained completion status.

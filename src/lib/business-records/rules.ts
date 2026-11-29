@@ -20,7 +20,23 @@ export function identifierTypesFor(country: string) {
 
 /** A status record is not proof of registration. Never collect personal TFNs here. */
 export const IDENTIFIER_STATUSES = ["registered", "not_registered", "pending", "exempt", "unknown"] as const;
-export const OFFICER_ROLES = ["director", "secretary", "officer", "trustee", "other"] as const;
+export const OFFICER_ROLES = ["director", "alternate_director", "secretary", "officer", "public_officer", "registered_agent", "auditor", "liquidator", "receiver", "trustee", "other"] as const;
+export const DIRECTOR_DESIGNATIONS = ["none", "chair", "managing_director", "executive_director", "non_executive_director"] as const;
+export const ASIC_OFFICES = ["director", "alternate_director", "secretary"] as const;
+export const ROLE_LABELS: Record<string, string> = {
+  director: "Director", alternate_director: "Alternate director", secretary: "Company secretary",
+  officer: "Corporate officer (US / other)", public_officer: "Public officer (ATO, not an ASIC office)",
+  registered_agent: "Registered agent (not a company officeholder)", auditor: "Auditor (external appointment)",
+  liquidator: "Liquidator (external administration)", receiver: "Receiver (external appointment)",
+  trustee: "Trustee (not a company office)", other: "Other business role",
+};
+export function officeholderGuidance(country: string) {
+  return country.toUpperCase() === "AU" ? {
+    url: "https://www.asic.gov.au/for-business-and-companies/companies/company-building-blocks/company-officeholders-directors-and-secretaries",
+    note: "ASIC company offices are director and secretary; alternate directors act for an appointing director. Proprietary companies need at least one director ordinarily resident in Australia; a secretary is optional, but if appointed at least one must ordinarily reside in Australia. Public companies need at least three directors (excluding alternates), at least two ordinarily resident in Australia, and at least one secretary ordinarily resident in Australia. Record signed consent and check director-ID obligations before appointment. This app does not verify residency or lodge notices.",
+    alternateUrl: "https://www.asic.gov.au/for-business-and-companies/companies/company-officeholder-rules-and-changes/alternate-company-directors",
+  } : null;
+}
 export const OBLIGATION_STATUSES = ["open", "done", "not_applicable"] as const;
 
 /** Reminders only: deadlines and applicability must be confirmed by the business/adviser. */

@@ -9,6 +9,7 @@ import { commonRouter } from "../routers/common/router";
 import { companyRouter } from "../routers/company-router/router";
 import { internalRouter } from "../routers/internal-router/router";
 import { recordsRouter } from "../routers/records-router/router";
+import { financeRouter } from "../routers/finance-router/router";
 import { dataRoomRouter } from "../routers/data-room-router/router";
 import { documentRouter } from "../routers/document-router/router";
 import { documentShareRouter } from "../routers/document-share-router/router";
@@ -36,6 +37,7 @@ export const appRouter = createTRPCRouter({
   company: companyRouter,
   internal: internalRouter,
   records: recordsRouter,
+  finance: financeRouter,
   document: documentRouter,
   documentShare: documentShareRouter,
   onboarding: onboardingRouter,

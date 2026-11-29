@@ -3,7 +3,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/trpc/react";
-import { IDENTIFIER_STATUSES, OFFICER_ROLES } from "@/lib/business-records/rules";
+import { IDENTIFIER_STATUSES, OFFICER_ROLES, ASIC_OFFICES, DIRECTOR_DESIGNATIONS, ROLE_LABELS } from "@/lib/business-records/rules";
 
 const date = (value: Date | string | null) => value ? new Date(value).toISOString().slice(0, 10) : "—";
 const fieldClass = "h-10 rounded-md border bg-background px-3 text-sm";
@@ -25,14 +25,17 @@ export function RecordsPanel() {
   const addObligation = api.records.addObligation.useMutation();
   const setStatus = api.records.setObligationStatus.useMutation();
   const ceaseOfficer = api.records.ceaseOfficer.useMutation();
+  const updateEvidence = api.records.updateOfficerEvidence.useMutation();
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [ceasingId, setCeasingId] = useState<string | null>(null);
+  const [officerRole, setOfficerRole] = useState<string>("director");
   const [formKind, setFormKind] = useState<"officer" | "identifier" | "obligation" | null>(null);
 
   async function change(action: () => Promise<unknown>, form?: HTMLFormElement) {
     setError(""); setBusy(true);
     try {
       await action();
-      form?.reset(); setFormKind(null); setCeasingId(null);
+      form?.reset(); setFormKind(null); setCeasingId(null); setEvidenceId(null);
       await utils.records.overview.invalidate();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the record"); }
     finally { setBusy(false); }
@@ -62,6 +65,11 @@ export function RecordsPanel() {
       name: value(form, "name"), role: value(form, "role") as typeof OFFICER_ROLES[number],
       appointedAt: value(form, "appointedAt"), residenceCountry: value(form, "residenceCountry").toUpperCase() || undefined,
       email: value(form, "email") || undefined, addressForService: value(form, "addressForService") || undefined,
+      designation: (value(form, "designation") || undefined) as typeof DIRECTOR_DESIGNATIONS[number] | undefined,
+      consentStatus: value(form, "consentStatus") as "not_recorded" | "pending" | "on_file",
+      consentReference: value(form, "consentReference") || undefined,
+      directorIdConfirmed: new FormData(form).get("directorIdConfirmed") === "on",
+      appointingDirectorId: value(form, "appointingDirectorId") || undefined,
     }), form);
     else if (kind === "identifier") void change(() => addIdentifier.mutateAsync({
       type: value(form, "type") as "abn", value: value(form, "value"),
@@ -120,11 +128,16 @@ export function RecordsPanel() {
       {data.identifiers.map(item => <div key={item.id} className="rounded border p-3 text-sm"><strong>{item.type.toUpperCase()}</strong> · {item.value} · {item.status?.replaceAll("_", " ")} (unverified) · {item.country}</div>)}
     </Section>
     <Section title={data.company.incorporationCountry === "AU" ? "Directors and company secretaries" : "Directors and officers"}>
-      <p className="text-sm text-muted-foreground">Working appointment records. Export for review; this is not a complete statutory register or a filing.</p>
+      <p className="text-sm text-muted-foreground">Record each office separately when a person is both director and secretary. Chair and managing director are governance designations; agents, auditors and public officers are separate roles, not ASIC company offices. Exports are working records, not a filing.</p>
+      {data.officeholderGuidance && <details className="rounded border p-3 text-sm"><summary className="cursor-pointer font-medium">ASIC offices, residency, consent and director ID</summary><p className="mt-2">{data.officeholderGuidance.note}</p><a href={data.officeholderGuidance.url} className="underline" target="_blank" rel="noreferrer">ASIC officeholder guidance</a> · <a href={data.officeholderGuidance.alternateUrl} className="underline" target="_blank" rel="noreferrer">Alternate director guidance</a></details>}
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setFormKind(formKind === "officer" ? null : "officer")}>Add officer</Button><Button variant="ghost" disabled={busy} onClick={() => download("officers")}>Export officers CSV</Button></div>
       {formKind === "officer" && <form onSubmit={event => submit(event, "officer")} className="grid gap-3 md:grid-cols-2">
         <Field label="Full name"><input className={fieldClass} name="name" required maxLength={200} /></Field>
-        <Field label="Role"><select className={fieldClass} name="role">{OFFICER_ROLES.map(role => <option key={role} value={role}>{role}</option>)}</select></Field>
+        <Field label="Office / business role"><select className={fieldClass} name="role" value={officerRole} onChange={event => setOfficerRole(event.target.value)}><optgroup label={data.company.incorporationCountry === "AU" ? "ASIC company offices" : "Company offices"}>{ASIC_OFFICES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}</optgroup><optgroup label="Other business / external roles">{OFFICER_ROLES.filter(role => !(ASIC_OFFICES as readonly string[]).includes(role)).map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}</optgroup></select></Field>
+        {["director", "alternate_director"].includes(officerRole) && <><Field label="Governance designation (optional)"><select className={fieldClass} name="designation">{DIRECTOR_DESIGNATIONS.map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></Field>{data.company.incorporationCountry === "AU" && <Field label="Director ID requirement checked (do not enter the ID)"><input type="checkbox" name="directorIdConfirmed" /></Field>}</>}
+        {officerRole === "alternate_director" && <Field label="Appointing director"><select className={fieldClass} name="appointingDirectorId" required><option value="">Choose an active director</option>{data.officers.filter(row => row.role === "director" && !row.resignedAt).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>}
+        <Field label="Signed appointment / consent evidence"><select className={fieldClass} name="consentStatus" defaultValue="not_recorded"><option value="not_recorded">Not recorded</option><option value="pending">Pending</option><option value="on_file">Signed evidence on file</option></select></Field>
+        <Field label="Evidence reference (required when on file)"><input className={fieldClass} name="consentReference" maxLength={2000} /></Field>
         <Field label="Appointment date"><input className={fieldClass} type="date" name="appointedAt" required /></Field>
         <Field label="Residence country (two-letter code)"><input className={fieldClass} name="residenceCountry" maxLength={2} placeholder="AU" /></Field>
         <Field label="Address for service"><input className={fieldClass} name="addressForService" maxLength={2000} /></Field>
@@ -133,8 +146,18 @@ export function RecordsPanel() {
       </form>}
       {!data.officers.length && <p className="text-sm text-muted-foreground">No officers recorded yet.</p>}
       {data.officers.map(item => <article key={item.id} className="space-y-2 rounded border p-3 text-sm">
-        <p><strong>{item.name}</strong> · {item.role} · Appointed {date(item.appointedAt)}{item.resignedAt ? ` · Ceased ${date(item.resignedAt)}` : " · Active"}</p>
+        <p><strong>{item.name}</strong> · {ROLE_LABELS[item.role] ?? item.role}{item.designation && item.designation !== "none" ? ` · ${item.designation.replaceAll("_", " ")}` : ""} · Appointed {date(item.appointedAt)}{item.resignedAt ? ` · Ceased ${date(item.resignedAt)}` : " · Active"}</p>
         <p>{[item.residenceCountry, item.email, item.addressForService].filter(Boolean).join(" · ")}</p>
+        <p>Consent / appointment evidence: {item.consentStatus.replaceAll("_", " ")}{item.consentReference ? ` · ${item.consentReference}` : ""}</p>
+        {data.company.incorporationCountry === "AU" && ["director", "alternate_director"].includes(item.role) && <p>Director ID requirement: {item.directorIdConfirmed ? "recorded as checked (not verified)" : "not confirmed"}</p>}
+        {item.appointingDirectorId && <p>Acts for: {data.officers.find(row => row.id === item.appointingDirectorId)?.name ?? "Appointing director"}</p>}
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEvidenceId(evidenceId === item.id ? null : item.id)}>Update appointment evidence</Button>
+        {evidenceId === item.id && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => { event.preventDefault(); const form = event.currentTarget; void change(() => updateEvidence.mutateAsync({ id: item.id, consentStatus: value(form, "consentStatus") as "not_recorded" | "pending" | "on_file", consentReference: value(form, "consentReference") || undefined, directorIdConfirmed: new FormData(form).get("directorIdConfirmed") === "on" })); }}>
+          <Field label="Signed appointment / consent evidence"><select className={fieldClass} name="consentStatus" defaultValue={item.consentStatus}><option value="not_recorded">Not recorded</option><option value="pending">Pending</option><option value="on_file">Signed evidence on file</option></select></Field>
+          <Field label="Evidence reference"><input className={fieldClass} name="consentReference" defaultValue={item.consentReference ?? ""} maxLength={2000} /></Field>
+          {data.company.incorporationCountry === "AU" && ["director", "alternate_director"].includes(item.role) && <Field label="Director ID requirement checked (do not enter ID)"><input type="checkbox" name="directorIdConfirmed" defaultChecked={item.directorIdConfirmed} /></Field>}
+          <Button type="submit" disabled={busy}>Save evidence update</Button>
+        </form>}
         {!item.resignedAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setCeasingId(ceasingId === item.id ? null : item.id)}>Record cessation</Button>}
         {ceasingId === item.id && <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); const form = event.currentTarget; void change(() => ceaseOfficer.mutateAsync({ id: item.id, resignedAt: value(form, "resignedAt") })); }}>
           <Field label="Cessation date"><input className={fieldClass} name="resignedAt" type="date" required min={date(item.appointedAt)} /></Field><Button type="submit" disabled={busy}>Save cessation</Button>

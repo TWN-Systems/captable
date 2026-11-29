@@ -1,4 +1,6 @@
-# Company records — deployment and verification
+# Initial company records — deployment and verification (bed72c1)
+
+Historical receipt for the initial slice. The officeholder/financial follow-up is documented in [`officeholders-finance-verification.md`](officeholders-finance-verification.md). That follow-up replaces the overview, expands officeholder records, and reuses the production build-log path; use its evidence for current behavior.
 
 Operately: `captable-de-us-the-app-us-CPxAN97J07CRqHeAkeRKYp` (in progress; broad AU/US coverage is not complete).
 
@@ -41,7 +43,7 @@ Access controls:
 - Cross-company attempt to change the AU deadline: 404; subsequent AU read confirmed deadline remained done.
 - Forged company ID on an export did not expose the other company's officer.
 
-Authorized AU and US browser runs produced **zero console errors and zero JS exceptions**. Negative API tests intentionally produce 400/401/404 network failures; restricted-role tRPC denial produces an expected console diagnostic. The restricted member's default existing dashboard landing also produced an UNAUTHORIZED server-render 500; that pre-existing route's error handling is outside this slice and remains unresolved. Direct records navigation handles the restriction correctly.
+Authorized AU and US browser runs produced **zero console errors and zero JS exceptions**. Negative API tests intentionally produce 400/401/404 network failures; restricted-role tRPC denial produces an expected console diagnostic. The restricted member's default existing dashboard landing also produced an UNAUTHORIZED server-render 500; that pre-existing route's error handling was outside the initial slice. The later financial-overview replacement now renders an explicit administrator restriction instead; see the follow-up receipt. Direct records navigation handles the restriction correctly.
 
 Browser reports/screenshots and downloaded CSVs are retained under `/home/ctown/.cache/agent-notes/records-*` and `downloads/` on the agent host, not committed profiles/credentials.
 
