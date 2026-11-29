@@ -24,6 +24,7 @@ export const recordsRouter = createTRPCRouter({
       identifierTypes: identifierTypesFor(company.incorporationCountry),
       guidance: obligationGuidance(company.incorporationCountry),
       officeholderGuidance: officeholderGuidance(company.incorporationCountry),
+      asOfDate: new Date().toISOString().slice(0, 10),
     };
   }),
 
@@ -31,17 +32,20 @@ export const recordsRouter = createTRPCRouter({
     const appointedAt = new Date(`${input.appointedAt}T00:00:00Z`);
     if (input.appointingDirectorId) {
       await tx.$queryRaw`SELECT id FROM "CompanyOfficer" WHERE id = ${input.appointingDirectorId} AND "companyId" = ${ctx.membership.companyId} FOR UPDATE`;
-      const director = await tx.companyOfficer.findFirst({ where: { id: input.appointingDirectorId, companyId: ctx.membership.companyId, role: "director", resignedAt: null } });
-      if (!director || (director.appointedAt && director.appointedAt > appointedAt)) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose an active director in this company appointed on or before the alternate" });
+      const director = await tx.companyOfficer.findFirst({ where: { id: input.appointingDirectorId, companyId: ctx.membership.companyId, role: "director" } });
+      if (!director || (director.appointedAt && director.appointedAt > appointedAt) || (director.resignedAt && director.resignedAt < appointedAt)) throw new TRPCError({ code: "BAD_REQUEST", message: "The appointing director must belong to this company and have served on the alternate's appointment date" });
     }
-    return tx.companyOfficer.create({ data: { ...input, appointedAt, companyId: ctx.membership.companyId } });
+    return tx.companyOfficer.create({ data: { ...input, appointedAt, proposedEndAt: input.proposedEndAt ? new Date(`${input.proposedEndAt}T00:00:00Z`) : null, companyId: ctx.membership.companyId } });
   })),
 
   updateOfficerEvidence: recordsProcedure.input(officerEvidenceSchema).mutation(async ({ ctx, input }) => {
     const officer = await ctx.db.companyOfficer.findFirst({ where: { id: input.id, companyId: ctx.membership.companyId } });
     if (!officer) throw new TRPCError({ code: "NOT_FOUND" });
     if (input.directorIdConfirmed && !["director", "alternate_director"].includes(officer.role)) throw new TRPCError({ code: "BAD_REQUEST", message: "Director ID confirmation applies only to directors" });
-    await ctx.db.companyOfficer.updateMany({ where: { id: input.id, companyId: ctx.membership.companyId }, data: { consentStatus: input.consentStatus, consentReference: input.consentReference || null, directorIdConfirmed: input.directorIdConfirmed } });
+    if (officer.role !== "alternate_director" && (input.proposedEndAt || input.appointmentTerms)) throw new TRPCError({ code: "BAD_REQUEST", message: "Alternate terms apply only to alternate appointments" });
+    const proposedEndAt = input.proposedEndAt ? new Date(`${input.proposedEndAt}T00:00:00Z`) : null;
+    if (proposedEndAt && officer.appointedAt && proposedEndAt < officer.appointedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Proposed end cannot precede appointment" });
+    await ctx.db.companyOfficer.updateMany({ where: { id: input.id, companyId: ctx.membership.companyId }, data: { consentStatus: input.consentStatus, consentReference: input.consentReference || null, directorIdConfirmed: input.directorIdConfirmed, ...(officer.role === "alternate_director" ? { ...(input.proposedEndAt !== undefined ? { proposedEndAt } : {}), ...(input.appointmentTerms !== undefined ? { appointmentTerms: input.appointmentTerms || null } : {}) } : {}) } });
     return { success: true };
   }),
 
@@ -53,7 +57,8 @@ export const recordsRouter = createTRPCRouter({
       if (!officer) throw new TRPCError({ code: "NOT_FOUND" });
       const resignedAt = new Date(`${input.resignedAt}T00:00:00Z`);
       if (officer.appointedAt && resignedAt < officer.appointedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "Cessation cannot precede appointment" });
-      if (await tx.companyOfficer.count({ where: { appointingDirectorId: officer.id, resignedAt: null } })) throw new TRPCError({ code: "BAD_REQUEST", message: "Review and cease linked alternate appointments before ceasing this director" });
+      // ASIC explicitly says an alternate remains appointed when the appointing director is removed.
+      // Never force, cascade or infer the alternate's cessation from this change.
       await tx.companyOfficer.updateMany({ where: { id: input.id, companyId: ctx.membership.companyId }, data: { resignedAt } });
       return { success: true };
     });
@@ -84,7 +89,7 @@ export const recordsRouter = createTRPCRouter({
     let csv: string;
     if (input.key === "officers") {
       const officers = await ctx.db.companyOfficer.findMany({ where: { companyId }, orderBy: { name: "asc" } });
-      csv = toCsv(["Name", "Role", "Designation", "Appointed", "Ceased", "Residence country (unverified)", "Address for service", "Email", "Consent status", "Consent evidence", "Director ID confirmation (unverified)", "Appointing director record"], officers.map(row => [row.name, row.role, row.designation, row.appointedAt?.toISOString().slice(0, 10), row.resignedAt?.toISOString().slice(0, 10), row.residenceCountry, row.addressForService, row.email, row.consentStatus, row.consentReference, row.directorIdConfirmed, row.appointingDirectorId]));
+      csv = toCsv(["Name", "Role", "Designation", "Appointed", "Ceased", "Residence country (unverified)", "Address for service", "Email", "Consent status", "Consent evidence", "Director ID confirmation (unverified)", "Appointing director record", "Proposed end", "Written appointment terms"], officers.map(row => [row.name, row.role, row.designation, row.appointedAt?.toISOString().slice(0, 10), row.resignedAt?.toISOString().slice(0, 10), row.residenceCountry, row.addressForService, row.email, row.consentStatus, row.consentReference, row.directorIdConfirmed, row.appointingDirectorId, row.proposedEndAt?.toISOString().slice(0, 10), row.appointmentTerms]));
     } else {
       const identifiers = await ctx.db.companyIdentifier.findMany({ where: { companyId }, orderBy: { type: "asc" } });
       csv = toCsv(["Type", "Value", "Status (unverified)", "Jurisdiction"], identifiers.map(row => [row.type, row.value, row.status, row.country]));

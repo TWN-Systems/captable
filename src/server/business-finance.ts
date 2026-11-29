@@ -9,7 +9,7 @@ export function financeConfigured() {
 }
 
 /** Local Rust command boundary. No shell, no caller-selected executable/path, no Prisma money writes. */
-export function requestFinance(companyId: string, actorId: string, command: "get" | "save" | "preview", plan?: unknown, revision?: number): Promise<FinanceReply> {
+export function requestFinance(companyId: string, actorId: string, command: "get" | "save" | "preview" | "list", plan?: unknown, revision?: number, scenarioId = "base"): Promise<FinanceReply> {
   const binary = process.env.CAPTABLE_FINANCE_BINARY;
   const directory = process.env.CAPTABLE_FINANCE_DATA_DIR;
   if (!binary || !directory || !isAbsolute(binary) || !isAbsolute(directory)) {
@@ -27,6 +27,6 @@ export function requestFinance(companyId: string, actorId: string, command: "get
       } else resolve(reply);
     });
     child.stdin?.on("error", () => { /* execFile callback handles a failed process. */ });
-    child.stdin?.end(JSON.stringify({ command, company_id: companyId, actor_id: actorId, expected_revision: revision ?? null, plan: plan ?? null }));
+    child.stdin?.end(JSON.stringify({ command, company_id: companyId, actor_id: actorId, scenario_id: scenarioId, expected_revision: revision ?? null, plan: plan ?? null }));
   });
 }

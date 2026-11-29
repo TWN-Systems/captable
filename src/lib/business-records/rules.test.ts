@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { identifierTypesFor, obligationGuidance, officeholderGuidance, ROLE_LABELS, parseRecordDate, toCsv } from "./rules";
+import { identifierTypesFor, obligationGuidance, officeholderGuidance, ROLE_LABELS, appointmentState, parseRecordDate, toCsv } from "./rules";
 import { officerSchema, officerEvidenceSchema, identifierSchema, obligationSchema } from "../../trpc/routers/records-router/schema";
 
 describe("business records", () => {
@@ -53,6 +53,33 @@ describe("business records", () => {
     expect(officerEvidenceSchema.safeParse(row).success).toBe(true);
     expect(officerEvidenceSchema.safeParse({ ...row, consentStatus: "on_file" }).success).toBe(false);
     expect(officerEvidenceSchema.safeParse({ ...row, consentStatus: "on_file", consentReference: "Signed consent" }).success).toBe(true);
+  });
+  it("records proposed alternate terms without inferring cessation", () => {
+    const row = { name: "A", role: "alternate_director", appointedAt: "2026-01-01", appointingDirectorId: "parent", proposedEndAt: "2026-12-31", appointmentTerms: "Attend board meetings only" };
+    expect(officerSchema.safeParse(row).success).toBe(true);
+    expect(officerSchema.safeParse({ ...row, proposedEndAt: "2025-12-31" }).success).toBe(false);
+  });
+  it("does not put alternate terms on a secretary appointment", () => {
+    expect(officerSchema.safeParse({ name: "A", role: "secretary", appointedAt: "2026-01-01", appointmentTerms: "alternate powers" }).success).toBe(false);
+  });
+  it("describes scheduled and ceased records without declaring legal status", () => {
+    expect(appointmentState("2027-01-01", null, "2026-12-01")).toBe("Scheduled appointment");
+    expect(appointmentState("2026-01-01", "2027-01-01", "2026-12-01")).toBe("Cessation scheduled");
+    expect(appointmentState("2026-01-01", "2026-11-01", "2026-12-01")).toBe("Cessation recorded");
+    expect(appointmentState("2026-01-01", null, "2026-12-01")).toBe("No cessation recorded");
+  });
+  it("retains the CSF exception and independent alternate cessation in ASIC guidance", () => {
+    expect(officeholderGuidance("AU")?.note).toContain("crowd-sourced funding");
+    expect(officeholderGuidance("AU")?.alternateNote).toContain("does not remove the alternate");
+  });
+  it("distinguishes omitted alternate fields from explicit clearing in evidence updates", () => {
+    const row = { id: "alternate", consentStatus: "pending", directorIdConfirmed: false };
+    const omitted = officerEvidenceSchema.parse(row);
+    expect(omitted.proposedEndAt).toBeUndefined();
+    expect(omitted.appointmentTerms).toBeUndefined();
+    const cleared = officerEvidenceSchema.parse({ ...row, proposedEndAt: null, appointmentTerms: "" });
+    expect(cleared.proposedEndAt).toBeNull();
+    expect(cleared.appointmentTerms).toBe("");
   });
   it("requires a confirmed source and deadline for reminders", () => {
     const reminder = { title: "Annual review", dueAt: "2026-12-01" };

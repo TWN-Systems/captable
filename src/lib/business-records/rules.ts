@@ -33,7 +33,8 @@ export const ROLE_LABELS: Record<string, string> = {
 export function officeholderGuidance(country: string) {
   return country.toUpperCase() === "AU" ? {
     url: "https://www.asic.gov.au/for-business-and-companies/companies/company-building-blocks/company-officeholders-directors-and-secretaries",
-    note: "ASIC company offices are director and secretary; alternate directors act for an appointing director. Proprietary companies need at least one director ordinarily resident in Australia; a secretary is optional, but if appointed at least one must ordinarily reside in Australia. Public companies need at least three directors (excluding alternates), at least two ordinarily resident in Australia, and at least one secretary ordinarily resident in Australia. Record signed consent and check director-ID obligations before appointment. This app does not verify residency or lodge notices.",
+    note: "ASIC company offices are director and secretary; alternate directors act for an appointing director. Proprietary companies generally need at least one director ordinarily resident in Australia; those with crowd-sourced funding shareholders need at least two directors, with a majority normally living in Australia. A secretary is optional, but if appointed at least one must ordinarily reside in Australia. Public companies need at least three directors (excluding alternates), at least two ordinarily resident in Australia, and at least one secretary ordinarily resident in Australia. Record signed consent and check director-ID obligations before appointment. This app does not verify residency or lodge notices.",
+    alternateNote: "ASIC says removing an appointing director does not remove the alternate: the alternate remains unless separately removed. Written appointment records must identify the appointing director, proposed end date if any, and terms/powers. Notify ASIC of appointment within 28 days and changes to the arrangement within 28 days. For cessation with no proposed end date, ASIC describes notification within 28 days; if a proposed end date was recorded, ASIC says it need not be told of the role ending. Check the actual written appointment and current guidance. This app records facts; it does not submit or verify notices.",
     alternateUrl: "https://www.asic.gov.au/for-business-and-companies/companies/company-officeholder-rules-and-changes/alternate-company-directors",
   } : null;
 }
@@ -59,6 +60,13 @@ export function parseRecordDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+}
+
+export function appointmentState(appointed: string | null, ceased: string | null, asOf: string): string {
+  if (appointed && appointed > asOf) return "Scheduled appointment";
+  if (ceased && ceased <= asOf) return "Cessation recorded";
+  if (ceased) return "Cessation scheduled";
+  return "No cessation recorded";
 }
 
 /** RFC 4180 quoting plus spreadsheet-formula protection for untrusted cells. */

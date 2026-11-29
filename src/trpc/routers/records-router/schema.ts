@@ -16,10 +16,14 @@ export const officerSchema = z.object({
   consentReference: optionalText,
   directorIdConfirmed: z.boolean().default(false),
   appointingDirectorId: z.string().min(1).max(100).optional(),
+  proposedEndAt: recordDateSchema.optional(),
+  appointmentTerms: optionalText,
   email: z.union([z.string().trim().email().max(254), z.literal("")]).optional(),
 }).strict().superRefine((input, ctx) => {
   if (input.role === "alternate_director" && !input.appointingDirectorId) ctx.addIssue({ code: "custom", path: ["appointingDirectorId"], message: "Select the appointing director" });
   if (input.role !== "alternate_director" && input.appointingDirectorId) ctx.addIssue({ code: "custom", path: ["appointingDirectorId"], message: "Only alternate directors have an appointing director" });
+  if (input.role !== "alternate_director" && (input.proposedEndAt || input.appointmentTerms)) ctx.addIssue({ code: "custom", path: ["appointmentTerms"], message: "Alternate appointment terms apply only to alternate directors" });
+  if (input.proposedEndAt && input.proposedEndAt < input.appointedAt) ctx.addIssue({ code: "custom", path: ["proposedEndAt"], message: "Proposed end cannot precede appointment" });
   if (input.designation && input.designation !== "none" && !["director", "alternate_director"].includes(input.role)) ctx.addIssue({ code: "custom", path: ["designation"], message: "Governance designations apply to director appointments" });
   if (input.consentStatus === "on_file" && !input.consentReference?.trim()) ctx.addIssue({ code: "custom", path: ["consentReference"], message: "Record the signed consent evidence reference" });
 });
@@ -29,6 +33,8 @@ export const officerEvidenceSchema = z.object({
   consentStatus: z.enum(["not_recorded", "pending", "on_file"]),
   consentReference: optionalText,
   directorIdConfirmed: z.boolean(),
+  proposedEndAt: recordDateSchema.nullable().optional(),
+  appointmentTerms: optionalText,
 }).strict().superRefine((input, ctx) => {
   if (input.consentStatus === "on_file" && !input.consentReference?.trim()) ctx.addIssue({ code: "custom", path: ["consentReference"], message: "Record the signed consent evidence reference" });
 });

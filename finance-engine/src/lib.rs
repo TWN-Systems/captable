@@ -10,12 +10,18 @@ pub struct Month {
     pub month: String,
     pub receipts: String,
     pub payments: String,
+    #[serde(default = "zero")]
+    pub other_funding: String,
 }
+fn zero() -> String { "0".into() }
+fn unknown_tax_basis() -> String { "not_recorded".into() }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     pub label: String,
     pub currency: String,
+    #[serde(default = "unknown_tax_basis")]
+    pub tax_basis: String,
     pub start_month: String,
     pub reference: String,
     pub opening_cash: String,
@@ -36,6 +42,7 @@ pub struct Projection {
     pub receipts: String,
     pub payments: String,
     pub operating_net: String,
+    pub other_funding: String,
     pub closing_cash: String,
     pub financing: String,
     pub closing_cash_with_raise: String,
@@ -104,6 +111,7 @@ pub fn calculate(plan: &Plan) -> Result<Model> {
     text(&plan.reference, "Assumptions/source reference")?;
     if !["AUD", "USD"].contains(&plan.currency.as_str()) { return Err("Planning currently supports AUD or USD only".into()); }
     if plan.months.is_empty() || plan.months.len() > 24 { return Err("Provide between 1 and 24 consecutive forecast months".into()); }
+    if !["inclusive", "exclusive", "not_applicable", "not_recorded"].contains(&plan.tax_basis.as_str()) { return Err("Choose a valid tax basis for the cash assumptions".into()); }
     let start = month_index(&plan.start_month)?;
     let cash = amount(&plan.opening_cash)?;
     let debt = amount(&plan.debt)?;
@@ -142,13 +150,14 @@ pub fn calculate(plan: &Plan) -> Result<Model> {
         let payments = amount(&row.payments)?;
         let net = sub(receipts, payments)?;
         total_operating = add(total_operating, net)?;
-        base = add(base, net)?;
+        let other_funding = amount(&row.other_funding)?;
+        base = add(add(base, net)?, other_funding)?;
         let funding = if closing_month == Some(start + index as i32) { net_proceeds } else { 0 };
-        financed = add(add(financed, net)?, funding)?;
+        financed = add(add(add(financed, net)?, other_funding)?, funding)?;
         lowest = lowest.min(base);
         if base < 0 && first_shortfall.is_none() { first_shortfall = Some(row.month.clone()); }
         if financed < 0 && first_shortfall_with_raise.is_none() { first_shortfall_with_raise = Some(row.month.clone()); }
-        projections.push(Projection { month: row.month.clone(), receipts: decimal(receipts), payments: decimal(payments), operating_net: decimal(net), closing_cash: decimal(base), financing: decimal(funding), closing_cash_with_raise: decimal(financed) });
+        projections.push(Projection { month: row.month.clone(), receipts: decimal(receipts), payments: decimal(payments), operating_net: decimal(net), other_funding: decimal(other_funding), closing_cash: decimal(base), financing: decimal(funding), closing_cash_with_raise: decimal(financed) });
     }
     Ok(Model {
         currency: plan.currency.clone(), opening_cash: decimal(cash), enterprise_value: enterprise.map(decimal),
@@ -163,7 +172,7 @@ pub fn calculate(plan: &Plan) -> Result<Model> {
 mod tests {
     use super::*;
     pub fn sample() -> Plan {
-        Plan { label: "Base".into(), currency: "AUD".into(), start_month: "2026-12".into(), reference: "Test assumptions".into(), opening_cash: "100000".into(), valuation_method: "equity_estimate".into(), equity_estimate: "4000000".into(), annual_revenue: "0".into(), revenue_multiple: "0".into(), debt: "0".into(), target_raise: "1000000".into(), committed_raise: "250000".into(), raise_fees: "50000".into(), close_month: "2027-01".into(), months: vec![Month { month: "2026-12".into(), receipts: "10000".into(), payments: "70000".into() }, Month { month: "2027-01".into(), receipts: "20000".into(), payments: "70000".into() }] }
+        Plan { label: "Base".into(), currency: "AUD".into(), tax_basis: "inclusive".into(), start_month: "2026-12".into(), reference: "Test assumptions".into(), opening_cash: "100000".into(), valuation_method: "equity_estimate".into(), equity_estimate: "4000000".into(), annual_revenue: "0".into(), revenue_multiple: "0".into(), debt: "0".into(), target_raise: "1000000".into(), committed_raise: "250000".into(), raise_fees: "50000".into(), close_month: "2027-01".into(), months: vec![Month { month: "2026-12".into(), receipts: "10000".into(), payments: "70000".into(), other_funding: "0".into() }, Month { month: "2027-01".into(), receipts: "20000".into(), payments: "70000".into(), other_funding: "0".into() }] }
     }
     #[test] fn exact_cents() { assert_eq!(amount("0.10").unwrap() + amount("0.20").unwrap(), 30); assert_eq!(decimal(-1), "-0.01"); }
     #[test] fn invalid_amounts() { for v in ["", " 1", "1 ", "1e3", "-1", "+1", ".5", "1.", "1.001", "1,000", "NaN", "1.2.3"] { assert!(amount(v).is_err(), "{v}"); } }
@@ -187,5 +196,8 @@ mod tests {
     #[test] fn no_false_shortfall_at_zero() { let mut p=sample();p.opening_cash="60000".into();p.months.truncate(1);p.close_month="2026-12".into();assert!(calculate(&p).unwrap().first_shortfall.is_none()); }
     #[test] fn negative_equity_without_raise() { let mut p=sample();p.valuation_method="revenue_multiple".into();p.debt="200000".into();p.target_raise="0".into();p.committed_raise="0".into();p.raise_fees="0".into();assert_eq!(calculate(&p).unwrap().equity_value,"-100000.00"); }
     #[test] fn overflow_is_error() { assert!(mul(i128::MAX,2).is_err());assert!(add(i128::MAX,1).is_err()); }
+    #[test] fn non_equity_funding_is_cash_not_dilution() { let mut p=sample();p.months[0].other_funding="40000".into();let m=calculate(&p).unwrap();assert_eq!(m.projections[0].closing_cash,"80000.00");assert_eq!(m.closing_cash,"30000.00");assert_eq!(m.projections[1].closing_cash_with_raise,"980000.00");assert_eq!(m.new_investor_percent,"20.00");assert_eq!(m.average_monthly_operating_net,"-55000.00"); }
+    #[test] fn unknown_tax_basis_is_not_invented_for_legacy_data() { let mut v=serde_json::to_value(sample()).unwrap();v.as_object_mut().unwrap().remove("tax_basis");for row in v["months"].as_array_mut().unwrap(){row.as_object_mut().unwrap().remove("other_funding");}let p:Plan=serde_json::from_value(v).unwrap();assert_eq!(p.tax_basis,"not_recorded");assert_eq!(p.months[0].other_funding,"0");assert!(calculate(&p).is_ok()); }
+    #[test] fn invalid_tax_basis_rejected() { let mut p=sample();p.tax_basis="assume-GST".into();assert!(calculate(&p).is_err()); }
     #[test] fn unknown_fields_rejected() { let mut v=serde_json::to_value(sample()).unwrap();v["company_id"]=serde_json::json!("other");assert!(serde_json::from_value::<Plan>(v).is_err()); }
 }

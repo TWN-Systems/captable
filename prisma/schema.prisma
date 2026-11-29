@@ -1186,6 +1186,8 @@ model CompanyOfficer {
   consentReference  String?
   directorIdConfirmed Boolean @default(false)
   appointingDirectorId String?
+  proposedEndAt     DateTime?
+  appointmentTerms  String?
   // Linked/scoped by records-router; SQL migration adds the self-FK. Prisma relationMode
   // cannot represent this cyclic relation with the supported Postgres referential actions.
   appointedAt       DateTime?
