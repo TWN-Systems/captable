@@ -54,6 +54,12 @@ export const ZodCompanyMutationSchema = z.object({
       })
       .default("US"),
     logo: z.string().min(1).optional(),
+    /// ISO 4217 code the company's amounts are reported in. Optional so older clients keep working;
+    /// it defaults to USD on the server.
+    currency: z
+      .string()
+      .length(3, { message: "Currency must be a 3-letter ISO code" })
+      .optional(),
   }),
 });
 

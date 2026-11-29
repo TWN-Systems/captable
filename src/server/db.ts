@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { pagination } from "prisma-extension-pagination";
 import { env } from "@/env";
 import type { TTemplateFieldMetaType } from "@/trpc/routers/template-field-router/schema";
@@ -11,6 +12,7 @@ declare global {
 
 function getExtendedClient() {
   return new PrismaClient({
+    adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
     log: env.LOGS ? ["query", "error", "warn"] : ["error"],
   }).$extends(pagination());
 }

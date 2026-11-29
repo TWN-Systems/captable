@@ -10,8 +10,9 @@ import {
 } from "react";
 import { Document, type DocumentProps, Page, pdfjs } from "react-pdf";
 import { invariant } from "@/lib/error";
-import "react-pdf/dist/esm/Page/AnnotationLayer.css";
-import "react-pdf/dist/esm/Page/TextLayer.css";
+// PATCH (d): react-pdf 10.4.0 publishes no CSS files, so the v9 paths below do not exist.
+// import "react-pdf/dist/esm/Page/AnnotationLayer.css";
+// import "react-pdf/dist/esm/Page/TextLayer.css";
 
 type LoadCallback = Required<DocumentProps>["onLoadSuccess"];
 type PDFDocumentProxy = Parameters<LoadCallback>[0];

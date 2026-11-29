@@ -26,6 +26,7 @@ export const companyRouter = createTRPCRouter({
             incorporationType: true,
             incorporationState: true,
             incorporationCountry: true,
+            currency: true,
             state: true,
             city: true,
             zipcode: true,

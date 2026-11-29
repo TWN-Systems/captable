@@ -14,6 +14,8 @@ const SharesPage = async () => {
   const shares = await api.securities.getShares();
   const stakeholders = await api.stakeholder.getStakeholders();
   const shareClasses = await api.shareClass.get();
+  const company = await api.company.getCompany();
+  const currency = company?.company.currency ?? "USD";
 
   if (shares?.data?.length === 0) {
     return (
@@ -51,7 +53,7 @@ const SharesPage = async () => {
         </div>
       </div>
       <Card className="mx-auto mt-3 w-[28rem] sm:w-[38rem] md:w-full">
-        <ShareTable shares={shares.data} />
+        <ShareTable shares={shares.data} currency={currency} />
       </Card>
     </div>
   );

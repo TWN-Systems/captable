@@ -131,6 +131,9 @@ model Company {
   incorporationDate    DateTime
   incorporationCountry String
   incorporationState   String
+  /// ISO 4217 code the company's amounts are reported in. Defaults to USD; an Australian
+  /// company sets AUD.
+  currency             String   @default("USD")
 
   streetAddress String
   city          String
@@ -281,6 +284,8 @@ model Stakeholder {
   stakeholderType     StakeholderTypeEnum         @default(INDIVIDUAL)
   currentRelationship StakeholderRelationshipEnum @default(EMPLOYEE)
   taxId               String?
+  /// Which kind of tax identifier taxId holds (ein, ssn, abn, acn, brn, tfn, other).
+  taxIdType           String?
 
   streetAddress String?
   city          String?
@@ -675,6 +680,10 @@ enum ShareLegendsEnum {
   US_SECURITIES_ACT // US Securities Act of 1933
   SALE_AND_ROFR // Sale and Right of first refusal
   TRANSFER_RESTRICTIONS // Bylaw transfer restrictions
+  AUSTRALIAN_CORPORATIONS_ACT // Australian Corporations Act 2001 (Cth) s.254 transfer restriction
+  AUSTRALIAN_CORPORATIONS_ACT_NOTE // Australian Corporations Act 2001 (Cth) s.254(3) restriction note
+  ASX_LISTING_RULES // ASX Listing Rules
+  AUSTRALIAN_CGT // Australian capital gains tax treatment
 }
 
 model Share {
