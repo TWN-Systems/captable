@@ -163,6 +163,12 @@ const navigation = [
     activeIcon: RiListCheck3,
   },
   {
+    name: "Company records",
+    href: "/records",
+    icon: RiFileTextLine,
+    activeIcon: RiFileTextFill,
+  },
+  {
     name: "Internal data",
     href: "/internal",
     icon: RiDatabaseLine,

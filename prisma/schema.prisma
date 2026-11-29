@@ -153,6 +153,9 @@ model Company {
   stakeholders     Stakeholder[]
   investments      Investment[]
   shares           Share[]
+  identifiers      CompanyIdentifier[]
+  officers         CompanyOfficer[]
+  obligations      CompanyObligation[]
   options          Option[]
   safes            Safe[]
   convertibleNotes ConvertibleNote[]
@@ -1150,4 +1153,66 @@ model AccessToken {
 
   @@index([userId])
   @@index([typeEnum, clientId])
+}
+
+/// Internal business registration records. Personal TFNs/SSNs are not collected here.
+model CompanyIdentifier {
+  id        String   @id @default(cuid())
+  companyId String
+  /// abn | acn | gst | ein | state_tax | state_registration | other
+  type      String
+  value     String
+  label     String?
+  country   String
+  /// registered | not_registered | pending | exempt | unknown
+  status    String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+}
+
+/// Internal officer appointment records; not a complete statutory register.
+model CompanyOfficer {
+  id                String    @id @default(cuid())
+  companyId         String
+  name              String
+  /// director | secretary | officer | trustee | shareholder | other
+  role              String    @default("director")
+  appointedAt       DateTime?
+  resignedAt        DateTime?
+  residenceCountry  String?
+  addressForService String?
+  email             String?
+  notes             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+}
+
+/// A manually confirmed deadline, with its source notice/adviser and retained completion status.
+model CompanyObligation {
+  id          String    @id @default(cuid())
+  companyId   String
+  /// manual (no automatic applicability or deadline inference)
+  kind        String
+  title       String
+  /// ASIC | ATO | State Secretary of State | FinCEN
+  authority   String?
+  dueAt       DateTime
+  period      String?
+  /// open | done | not_applicable
+  status      String    @default("open")
+  reference   String?
+  notes       String?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
 }
