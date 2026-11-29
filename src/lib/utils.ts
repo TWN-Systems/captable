@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from "clsx";
 import type React from "react";
 import { twMerge } from "tailwind-merge";
+import { currencyLocale } from "@/lib/currencies";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -76,10 +77,10 @@ export function formatNumber(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
-export function formatCurrency(value: number, currency: "USD") {
-  return new Intl.NumberFormat("en-US", {
+export function formatCurrency(value: number, currency: string = "USD") {
+  return new Intl.NumberFormat(currencyLocale(currency), {
     style: "currency",
-    currency: currency,
+    currency: currency.toUpperCase(),
   }).format(value);
 }
 

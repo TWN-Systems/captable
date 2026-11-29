@@ -1,11 +1,6 @@
 "use server";
-import dynamic from "next/dynamic";
 import { db } from "@/server/db";
-
-const Editor = dynamic(
-  () => import("../../../../../../components/update/editor"),
-  { ssr: false },
-);
+import Editor from "@/components/update/editor-client";
 
 const getUpdate = async (publicId: string) => {
   return await db.update.findFirstOrThrow({

@@ -16,6 +16,9 @@ export const ZodAddStakeholderMutationSchema = z.object({
     error: "Invalid value for currentRelationship",
   }),
   taxId: z.string().optional(),
+  /// Which kind of tax identifier taxId holds (ein, ssn, abn, acn, brn, tfn, other).
+  taxIdType: z.string().optional(),
+  country: z.string().min(1).optional(),
   streetAddress: z.string().min(1).optional(),
   city: z.string().min(1).optional(),
   state: z.string().min(1).optional(),

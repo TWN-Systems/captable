@@ -237,4 +237,100 @@ const states = [
   },
 ];
 
+export interface Region {
+  name: string;
+  abbreviation: string;
+}
+
+/**
+ * Australian states, territories and other Australian regions.
+ *
+ * Source: the Australian Bureau of Statistics Australian Statistical Geography Standard (ASGS),
+ * "States, territories and other Australian regions" — the 8 states and territories, with the
+ * abbreviations the Australian Business Register uses for an entity's main business location
+ * (for example "NSW 2000").
+ */
+export const statesAustralia: Region[] = [
+  // States
+  { name: "New South Wales", abbreviation: "NSW" },
+  { name: "Victoria", abbreviation: "VIC" },
+  { name: "Queensland", abbreviation: "QLD" },
+  { name: "South Australia", abbreviation: "SA" },
+  { name: "Western Australia", abbreviation: "WA" },
+  { name: "Tasmania", abbreviation: "TAS" },
+  // Territories
+  { name: "Northern Territory", abbreviation: "NT" },
+  { name: "Australian Capital Territory", abbreviation: "ACT" },
+  // Other Australian regions
+  { name: "Norfolk Island", abbreviation: "NF" },
+  { name: "Christmas Island", abbreviation: "CX" },
+  { name: "Cocos (Keeling) Islands", abbreviation: "CC" },
+  { name: "Australian Antarctic Territory", abbreviation: "AQ" },
+  { name: "Coral Sea Islands", abbreviation: "CS" },
+  { name: "Ashmore and Cartier Islands", abbreviation: "AS" },
+  { name: "Heard Island and McDonald Islands", abbreviation: "HM" },
+  { name: "Australian External Territories", abbreviation: "XT" },
+];
+
+/**
+ * The regions to offer for a given country.
+ *
+ * The United States keeps its own list; Australia gets the states and territories above. Every other
+ * country keeps free text, because there is no single list of first-level regions for all of them
+ * and inventing one would be worse than letting the user type it.
+ */
+export function getStates(countryCode?: string | null): Region[] {
+  return (countryCode ?? "").toUpperCase() === "AU" ? statesAustralia : states;
+}
+
+/**
+ * The canonical name for a stored region value.
+ *
+ * Existing records hold whatever was entered — an abbreviation ("NY"), a full name ("Tasmania"),
+ * or free text for a country we have no list for. This resolves a stored value to the name we
+ * display, so a dropdown shows the right row instead of an empty placeholder.
+ */
+export function regionName(value: string, countryCode?: string | null): string {
+  if (!value) return "";
+  const regions = getStates(countryCode);
+  const found = regions.find(
+    (region) => region.name === value || region.abbreviation === value,
+  );
+  return found?.name ?? value;
+}
+
+/** Whether the country has a list of regions we can offer as a dropdown. */
+export function hasStateList(countryCode?: string | null): boolean {
+  const code = (countryCode ?? "").toUpperCase();
+  return code === "AU" || code === "US" || code === "";
+}
+
+/** The label for the region field, which is not called "State" everywhere. */
+export function getStateLabel(countryCode?: string | null): string {
+  switch ((countryCode ?? "").toUpperCase()) {
+    case "AU":
+      return "State or territory";
+    case "GB":
+    case "IE":
+      return "County";
+    case "CA":
+      return "Province";
+    default:
+      return "State";
+  }
+}
+
+/** The label for the postal code field, which is not called "Postal code" everywhere. */
+export function getPostalCodeLabel(countryCode?: string | null): string {
+  switch ((countryCode ?? "").toUpperCase()) {
+    case "AU":
+    case "GB":
+    case "IE":
+    case "NZ":
+      return "Postcode";
+    default:
+      return "Postal code";
+  }
+}
+
 export default states;

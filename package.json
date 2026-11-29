@@ -38,6 +38,7 @@
     "@hono/zod-openapi": "^1.2.2",
     "@hookform/resolvers": "^5.2.2",
     "@next-auth/prisma-adapter": "^1.0.7",
+    "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.4.1",
     "@prisma/generator-helper": "^7.4.1",
     "@radix-ui/react-accordion": "^1.2.12",

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  RiDatabaseLine,
   RiEqualizer2Fill,
   RiEqualizer2Line,
   RiFileTextFill,
@@ -161,6 +162,12 @@ const navigation = [
     icon: RiListIndefinite,
     activeIcon: RiListCheck3,
   },
+  {
+    name: "Internal data",
+    href: "/internal",
+    icon: RiDatabaseLine,
+    activeIcon: RiDatabaseLine,
+  },
 ];
 
 const company = [
@@ -186,6 +193,7 @@ const company = [
     href: "/3921",
     icon: RiFileTextLine,
     activeIcon: RiFileTextFill,
+    countries: ["US"],
   },
   {
     id: 4,
@@ -193,6 +201,15 @@ const company = [
     href: "/409a",
     icon: RiFileTextLine,
     activeIcon: RiFileTextFill,
+    countries: ["US"],
+  },
+  {
+    id: 5,
+    name: "AU ESOP & Valuation",
+    href: "/au-esop",
+    icon: RiFileTextLine,
+    activeIcon: RiFileTextFill,
+    countries: ["AU"],
   },
 ];
 
@@ -206,6 +223,18 @@ export function SideBar({ className, publicId, companies }: SideBarProps) {
   const currentPath = usePathname();
 
   const basePath = `/${publicId}`;
+
+  // The legal pages follow the country of incorporation: an Australian company gets the Australian
+  // employee share option plan and valuation page instead of the US 3921 and 409A pages.
+  const activeCountry = (
+    companies.find((entry) => entry.company.publicId === publicId)?.company.country ??
+    "US"
+  ).toUpperCase();
+  const companyNavigation = company.filter(
+    (item) =>
+      !("countries" in item) ||
+      (item.countries as string[]).includes(activeCountry),
+  );
 
   return (
     <ScrollArea className="h-screen px-3">
@@ -309,7 +338,7 @@ export function SideBar({ className, publicId, companies }: SideBarProps) {
                 Company
               </div>
               <ul className="space-y-1">
-                {company.map((item) => {
+                {companyNavigation.map((item) => {
                   const href = basePath + item.href;
                   const isActive =
                     currentPath === href ||

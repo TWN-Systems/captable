@@ -49,6 +49,14 @@ export const humanizeCompanyLegends = (type: string): string => {
       return "Transfer Restrictions";
     case ShareLegendsEnum.SALE_AND_ROFR:
       return "Sale and ROFR";
+    case ShareLegendsEnum.AUSTRALIAN_CORPORATIONS_ACT:
+      return "Corporations Act 2001 (Cth) s.254";
+    case ShareLegendsEnum.AUSTRALIAN_CORPORATIONS_ACT_NOTE:
+      return "Corporations Act 2001 (Cth) s.254(3) note";
+    case ShareLegendsEnum.ASX_LISTING_RULES:
+      return "ASX Listing Rules";
+    case ShareLegendsEnum.AUSTRALIAN_CGT:
+      return "Australian CGT treatment";
     default:
       return "";
   }

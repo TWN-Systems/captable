@@ -5,7 +5,7 @@ import { RiArrowRightLine } from "@remixicon/react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { dayjsExt } from "@/common/dayjs";
 import { uploadFile } from "@/common/uploads";
@@ -28,6 +28,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import countries from "@/lib/countries";
+import { getCompanyTypes } from "@/lib/company-types";
+import { currencies } from "@/lib/currencies";
+import {
+  getPostalCodeLabel,
+  getStateLabel,
+  getStates,
+  hasStateList,
+  regionName,
+} from "@/lib/states";
 import { cn, isFileExists, validateFile } from "@/lib/utils";
 import { api } from "@/trpc/react";
 import {
@@ -83,9 +92,20 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
         streetAddress: data?.company.streetAddress ?? "",
         zipcode: data?.company.zipcode ?? "",
         country: data?.company.country ?? "",
+        currency: data?.company.currency ?? "USD",
       },
     },
   });
+
+  // The region lists, the entity types and the labels all follow the country the user picks.
+  const country = useWatch({ control: form.control, name: "company.country" });
+  const incorporationCountry = useWatch({
+    control: form.control,
+    name: "company.incorporationCountry",
+  });
+  const addressStates = getStates(country);
+  const incorporationStates = getStates(incorporationCountry);
+  const companyTypeOptions = getCompanyTypes(incorporationCountry);
 
   const onBoardingMutation = api.onboarding.onboard.useMutation({
     onSuccess: async ({ publicId }) => {
@@ -193,12 +213,7 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
 
   const isDirty = form.formState.isDirty;
 
-  const incorpTypeOpts = [
-    { value: "llc", label: "LLC - Limited Liability Company" },
-    { value: "c-corp", label: "C-Corp - C Corporation" },
-    { value: "s-corp", label: "S-Corp - S Corporation" },
-    { value: "other", label: "Others or International" },
-  ];
+  const incorpTypeOpts = companyTypeOptions;
 
   return (
     <Form {...form}>
@@ -354,9 +369,27 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
                 name="company.state"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>State</FormLabel>
+                    <FormLabel>{getStateLabel(country)}</FormLabel>
                     <FormControl>
-                      <Input {...field} />
+                      {hasStateList(country) ? (
+                        <Select
+                          onValueChange={field.onChange}
+                          value={regionName(field.value, country)}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Select state" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {addressStates.map((region) => (
+                              <SelectItem key={region.name} value={region.name}>
+                                {region.name} ({region.abbreviation})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input {...field} />
+                      )}
                     </FormControl>
                     <FormMessage className="text-xs font-light" />
                   </FormItem>
@@ -368,7 +401,7 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
                 name="company.zipcode"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Postal code</FormLabel>
+                    <FormLabel>{getPostalCodeLabel(country)}</FormLabel>
                     <FormControl>
                       <Input {...field} />
                     </FormControl>
@@ -383,7 +416,25 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Country</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value);
+                        // The region list follows the country, so clear a region that no longer applies.
+                        const regions = getStates(value);
+                        const current = form.getValues("company.state");
+                        if (
+                          current &&
+                          !regions.some(
+                            (region) =>
+                              region.abbreviation === current ||
+                              region.name === current,
+                          )
+                        ) {
+                          form.setValue("company.state", "");
+                        }
+                      }}
+                      value={field.value}
+                    >
                       <FormControl>
                         <SelectTrigger className="w-full">
                           <SelectValue placeholder="Select country" />
@@ -458,7 +509,35 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Incorporation country</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value);
+                        // The entity types and the incorporation region both follow the country.
+                        const options = getCompanyTypes(value);
+                        const currentType = form.getValues("company.incorporationType");
+                        if (
+                          currentType &&
+                          !options.some((option) => option.value === currentType)
+                        ) {
+                          form.setValue("company.incorporationType", "");
+                        }
+                        const regions = getStates(value);
+                        const currentState = form.getValues(
+                          "company.incorporationState",
+                        );
+                        if (
+                          currentState &&
+                          !regions.some(
+                            (region) =>
+                              region.abbreviation === currentState ||
+                              region.name === currentState,
+                          )
+                        ) {
+                          form.setValue("company.incorporationState", "");
+                        }
+                      }}
+                      value={field.value}
+                    >
                       <FormControl>
                         <SelectTrigger className="w-full">
                           <SelectValue placeholder="Select country" />
@@ -484,10 +563,55 @@ export const CompanyForm = ({ type, data }: CompanyFormProps) => {
                 name="company.incorporationState"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Incorporation state</FormLabel>
+                    <FormLabel>
+                      {getStateLabel(incorporationCountry)} (incorporated)
+                    </FormLabel>
                     <FormControl>
-                      <Input {...field} />
+                      {hasStateList(incorporationCountry) ? (
+                        <Select
+                          onValueChange={field.onChange}
+                          value={regionName(field.value, incorporationCountry)}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="Select state" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {incorporationStates.map((region) => (
+                              <SelectItem key={region.name} value={region.name}>
+                                {region.name} ({region.abbreviation})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input {...field} />
+                      )}
                     </FormControl>
+                    <FormMessage className="text-xs font-light" />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="company.currency"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Reporting currency</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select currency" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {currencies.map((currency) => (
+                          <SelectItem key={currency.code} value={currency.code}>
+                            {currency.code} — {currency.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <FormMessage className="text-xs font-light" />
                   </FormItem>
                 )}

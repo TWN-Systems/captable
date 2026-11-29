@@ -8,15 +8,25 @@ function isBrowser() {
   return typeof window !== "undefined";
 }
 
+const INLINED_PUBLIC_ENV = {
+  NEXT_PUBLIC_BASE_URL: process.env.NEXT_PUBLIC_BASE_URL,
+  NEXT_PUBLIC_UPLOAD_DOMAIN: process.env.NEXT_PUBLIC_UPLOAD_DOMAIN,
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY,
+  NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN,
+};
+
 const readRuntimePublicEnvVariable = (key) => {
   if (isBrowser()) {
-    return window?.[PUBLIC_ENV_KEY]?.[key];
+    // PATCH (f): the window.___ENV script is a Next inline script that runs AFTER the app bundle,
+    // so at module-evaluation time window.___ENV is still undefined. Read the value webpack
+    // inlined for this key as a fallback, and read it lazily so it is correct when it is used.
+    return window?.[PUBLIC_ENV_KEY]?.[key] ?? INLINED_PUBLIC_ENV[key];
   }
 
   return process.env[key];
 };
 
-export const env = createEnv({
+const serverEnv = createEnv({
   /**
    * Specify your server-side environment variables schema here. This way you can ensure the app
    * isn't built with invalid env vars.
@@ -63,6 +73,14 @@ export const env = createEnv({
 
     //job queue
     QUEUE_DATABASE_URL: z.string().optional(),
+
+    /// the internal opsfold instance that owns the captable records
+    OPSFOLD_URL: z.string().optional(),
+    OPSFOLD_MEMBER_ID: z.string().optional(),
+    OPSFOLD_COMPANY_ID: z.string().optional(),
+    OPSFOLD_API_PREFIX: z.string().optional(),
+    OPSFOLD_TOKEN: z.string().optional(),
+    OPSFOLD_TIMEOUT_MS: z.coerce.number().optional(),
   },
 
   /**
@@ -122,6 +140,14 @@ export const env = createEnv({
 
     /// job queue
     WORKER_DATABASE_URL: process.env.WORKER_DATABASE_URL,
+
+    /// the internal opsfold instance that owns the captable records
+    OPSFOLD_URL: process.env.OPSFOLD_URL,
+    OPSFOLD_MEMBER_ID: process.env.OPSFOLD_MEMBER_ID,
+    OPSFOLD_COMPANY_ID: process.env.OPSFOLD_COMPANY_ID,
+    OPSFOLD_API_PREFIX: process.env.OPSFOLD_API_PREFIX,
+    OPSFOLD_TOKEN: process.env.OPSFOLD_TOKEN,
+    OPSFOLD_TIMEOUT_MS: process.env.OPSFOLD_TIMEOUT_MS,
   },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially
@@ -144,3 +170,23 @@ export const env = createEnv({
     }
   },
 });
+
+/**
+ * PATCH (f): in the browser the app bundle is evaluated BEFORE the window.___ENV script runs, so the
+ * t3-oss client validation ran against an empty runtime env, failed, and (because onValidationError
+ * only throws on the server) returned undefined -- which killed the whole client bundle with
+ * "Cannot read properties of undefined (reading 'NEXT_PUBLIC_SENTRY_DSN')".
+ * In the browser, expose a LIVE proxy that reads the runtime value at call time instead.
+ */
+/** @type {typeof serverEnv} */
+export const env = isBrowser()
+  ? new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          if (typeof prop !== "string") return undefined;
+          return readRuntimePublicEnvVariable(prop);
+        },
+      },
+    )
+  : serverEnv;

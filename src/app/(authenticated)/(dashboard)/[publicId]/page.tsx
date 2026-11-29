@@ -3,6 +3,8 @@ import ActivitiesCard from "@/components/dashboard/overview/activities-card";
 import DonutCard from "@/components/dashboard/overview/donut-card";
 import SummaryTable from "@/components/dashboard/overview/summary-table";
 import OverviewCard from "@/components/dashboard/overview/top-card";
+import { currencySymbol } from "@/lib/currencies";
+import { api } from "@/trpc/server";
 
 export const metadata: Metadata = {
   title: "Overview",
@@ -14,6 +16,8 @@ const OverviewPage = async ({
   params: Promise<{ publicId: string }>;
 }) => {
   const { publicId } = await params;
+  const company = await api.company.getCompany();
+  const currency = company?.company.currency ?? "USD";
   return (
     <>
       {/* <EmptyOverview firstName={firstName} publicCompanyId={publicCompanyId} /> */}
@@ -33,7 +37,7 @@ const OverviewPage = async ({
               <OverviewCard
                 title="Amount raised"
                 amount={28000000}
-                prefix="$"
+                prefix={currencySymbol(currency)}
               />
               <OverviewCard title="Diluted shares" amount={7560010} />
               <OverviewCard title="Stakeholders" amount={28} format={false} />
@@ -60,7 +64,7 @@ const OverviewPage = async ({
           Summary of your company{`'`}s captable
         </p>
 
-        <SummaryTable />
+        <SummaryTable currency={currency} />
       </div>
     </>
   );

@@ -47,6 +47,8 @@ type Share = RouterOutputs["securities"]["getShares"]["data"];
 
 type SharesType = {
   shares: Share;
+  /** ISO 4217 code the company's amounts are reported in. */
+  currency?: string;
 };
 
 const humanizeShareStatus = (type: string) => {
@@ -79,7 +81,7 @@ const StatusColorProvider = (type: string) => {
   }
 };
 
-export const columns: ColumnDef<Share[number]>[] = [
+export const getColumns = (currency: string): ColumnDef<Share[number]>[] => [
   {
     id: "select",
     header: ({ table }) => (
@@ -195,7 +197,7 @@ export const columns: ColumnDef<Share[number]>[] = [
       const price = row.original.pricePerShare;
       return (
         <div className="text-center">
-          {price ? formatCurrency(price, "USD") : null}
+          {price ? formatCurrency(price, currency) : null}
         </div>
       );
     },
@@ -341,7 +343,7 @@ export const columns: ColumnDef<Share[number]>[] = [
   },
 ];
 
-const ShareTable = ({ shares }: SharesType) => {
+const ShareTable = ({ shares, currency = "USD" }: SharesType) => {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
@@ -352,7 +354,7 @@ const ShareTable = ({ shares }: SharesType) => {
 
   const table = useReactTable({
     data: shares ?? [],
-    columns: columns,
+    columns: getColumns(currency),
     enableRowSelection: true,
     onRowSelectionChange: setRowSelection,
     onSortingChange: setSorting,

@@ -1,7 +1,7 @@
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { popModal } from "@/components/modals";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,15 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import countries from "@/lib/countries";
+import { getTaxIdTypes, validateTaxId } from "@/lib/tax-ids";
 import { camelCase } from "@/lib/utils";
 import {
   StakeholderRelationshipEnum,
@@ -52,16 +61,29 @@ export const SingleStakeholderForm = ({
       stakeholderType: stakeholder?.stakeholderType,
       currentRelationship: stakeholder?.currentRelationship,
       taxId: stakeholder?.taxId ?? "",
+      taxIdType: stakeholder?.taxIdType ?? "",
       streetAddress: stakeholder?.streetAddress ?? "",
       city: stakeholder?.city ?? "",
       state: stakeholder?.state ?? "",
       zipcode: stakeholder?.zipcode ?? "",
+      country: stakeholder?.country ?? "US",
     },
     resolver: zodResolver(ZodAddStakeholderMutationSchema),
   });
 
   const isSubmitting = form.formState.isSubmitting;
   const router = useRouter();
+
+  // The tax identifier types follow the country: an Australian stakeholder gets ABN/ACN/BRN/TFN,
+  // everyone else keeps the US identifiers.
+  const stakeholderCountry = useWatch({
+    control: form.control,
+    name: "country",
+  });
+  const taxIdTypeOpts = getTaxIdTypes(stakeholderCountry).map((type) => ({
+    value: type.value,
+    label: type.label,
+  }));
 
   const { mutateAsync: addStakeholderMutation } =
     api.stakeholder.addStakeholders.useMutation({
@@ -92,7 +114,12 @@ export const SingleStakeholderForm = ({
     });
 
   const onSubmit = async (values: AddStakeholderMutationType) => {
-    console.log({ values }, "x");
+    const taxIdCheck = validateTaxId(values.taxIdType, values.taxId);
+    if (!taxIdCheck.valid) {
+      form.setError("taxId", { message: taxIdCheck.message });
+      toast.error(`🔥 Error - ${taxIdCheck.message}`);
+      return;
+    }
     if (type === "update") {
       await updateStakeholderMutation({ ...values, id: stakeholder.id });
     } else {
@@ -204,6 +231,26 @@ export const SingleStakeholderForm = ({
           <div className="sm:col-span-3">
             <FormField
               control={form.control}
+              name="taxIdType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Tax ID type</FormLabel>
+                  <div>
+                    <LinearCombobox
+                      options={taxIdTypeOpts}
+                      onValueChange={(option) => {
+                        field.onChange(option.value);
+                      }}
+                    />
+                  </div>
+                  <FormMessage className="text-xs font-light" />
+                </FormItem>
+              )}
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <FormField
+              control={form.control}
               name="taxId"
               render={({ field }) => (
                 <FormItem>
@@ -211,6 +258,7 @@ export const SingleStakeholderForm = ({
                   <FormControl>
                     <Input {...field} />
                   </FormControl>
+                  <FormMessage className="text-xs font-light" />
                 </FormItem>
               )}
             />
@@ -267,6 +315,33 @@ export const SingleStakeholderForm = ({
                   <FormControl>
                     <Input {...field} />
                   </FormControl>
+                </FormItem>
+              )}
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <FormField
+              control={form.control}
+              name="country"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Country</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Select country" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {countries.map(
+                        (country: { code: string; name: string }) => (
+                          <SelectItem key={country.code} value={country.code}>
+                            {country.name}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
                 </FormItem>
               )}
             />

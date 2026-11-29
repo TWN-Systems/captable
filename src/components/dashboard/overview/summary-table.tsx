@@ -8,10 +8,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { currencySymbol } from "@/lib/currencies";
 
 const formatter = new Intl.NumberFormat("en-US");
 
-const SummaryTable = () => {
+const SummaryTable = ({ currency = "USD" }: { currency?: string }) => {
   const shareClasses = [
     {
       id: 1,
@@ -70,7 +71,7 @@ const SummaryTable = () => {
               <TableCell>{formatter.format(klass.diluted)}</TableCell>
               <TableCell>{formatter.format(klass.ownership)} %</TableCell>
               <TableCell className="text-right">
-                $ {formatter.format(klass.raised)}
+                {currencySymbol(currency)} {formatter.format(klass.raised)}
               </TableCell>
             </TableRow>
           ))}
@@ -79,7 +80,7 @@ const SummaryTable = () => {
           <TableRow>
             <TableCell colSpan={4}>Total</TableCell>
             <TableCell className="text-right">
-              $ {formatter.format(55000000)}
+              {currencySymbol(currency)} {formatter.format(55000000)}
             </TableCell>
           </TableRow>
         </TableFooter>
