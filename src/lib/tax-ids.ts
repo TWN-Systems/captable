@@ -6,9 +6,8 @@
  *            in the Australian Business Register.
  *   - ACN  — Australian Company Number, 9 digits, issued by ASIC when a body registers as a company
  *            (also ARBN/ARSN/ARFN for bodies registered other than as a company).
- *   - BRN  — Business Registration Number, 9 digits, issued by the ABR to entities registered with a
- *            state or territory business register.
- *   - TFN  — Tax File Number, 9 digits, issued by the ATO to individuals.
+ * Personal TFNs and the unsupported generic BRN classification are not offered for new AU entries.
+ * Legacy validation branches are retained for existing records; they do not establish registration.
  *
  * The United States list keeps the identifiers a US cap table needs (EIN, SSN/ITIN) and, as before,
  * leaves the value free text: US identifiers have no single public checksum that can be verified
@@ -51,18 +50,6 @@ export const taxIdTypesAu: TaxIdTypeOption[] = [
     label: "ACN (Australian Company Number)",
     verifiable: true,
     description: "9 digits, issued by ASIC",
-  },
-  {
-    value: "brn",
-    label: "BRN (Business Registration Number)",
-    verifiable: false,
-    description: "9 digits, issued by a state or territory business register",
-  },
-  {
-    value: "tfn",
-    label: "TFN (Tax File Number)",
-    verifiable: false,
-    description: "9 digits, issued by the ATO",
   },
   { value: "other", label: "Other", verifiable: false },
 ];

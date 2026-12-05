@@ -1,0 +1,123 @@
+{
+  "purpose": "Authoritative source retrieval receipts; failed URLs are explicitly not evidence. Text extracts retained in agent cache; no legal advice or comprehensive applicability claim.",
+  "sources": [
+    {
+      "key": "cashflow",
+      "url": "https://business.gov.au/finance/financial-tools-and-templates/set-up-a-cash-flow-statement",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "key": "forecast",
+      "url": "https://business.gov.au/finance/financial-tools-and-templates/set-up-a-profit-and-loss-statement",
+      "final_url": "https://business.gov.au/finance/financial-tools-and-templates/set-up-a-profit-and-loss-statement",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:55.938787+00:00",
+      "sha256": "33979cfc9374d856af21467cc2d9f2ff5aa1cfacaa0c90d3fb2b9d1e503c2948",
+      "text_file": "forecast.txt"
+    },
+    {
+      "key": "valuation",
+      "url": "https://business.gov.au/finance/financial-tools-and-templates/value-your-business",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "key": "funding",
+      "url": "https://business.gov.au/finance/funding",
+      "final_url": "https://business.gov.au/finance/funding",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:56.795033+00:00",
+      "sha256": "7e1aba889d64569079df705ea242a2355d79c321facf8455c1c3cf1db9bb699c",
+      "text_file": "funding.txt"
+    },
+    {
+      "key": "offices",
+      "url": "https://www.asic.gov.au/for-business-and-companies/companies/company-building-blocks/company-officeholders-directors-and-secretaries",
+      "final_url": "https://www.asic.gov.au/for-business-and-companies/companies/company-building-blocks/company-officeholders-directors-and-secretaries",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:56.959396+00:00",
+      "sha256": "462cfcce29ca83ec178b270efe0a2337b1438e5cb4a0d23dac137fdeaf772df3",
+      "text_file": "offices.txt"
+    },
+    {
+      "key": "alternates",
+      "url": "https://www.asic.gov.au/for-business-and-companies/companies/company-officeholder-rules-and-changes/alternate-company-directors",
+      "final_url": "https://www.asic.gov.au/for-business-and-companies/companies/company-officeholder-rules-and-changes/alternate-company-directors",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:57.121988+00:00",
+      "sha256": "777e18d899df787e1d9f46090e9b416095eccac04b0f4cc105ce511dec1c5689",
+      "text_file": "alternates.txt"
+    },
+    {
+      "key": "annual",
+      "url": "https://www.asic.gov.au/for-business-and-companies/companies/company-annual-review",
+      "final_url": "https://www.asic.gov.au/for-business-and-companies/companies/company-annual-review",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:57.321804+00:00",
+      "sha256": "2613df61d5d38acc2fe1dcfe8825dda4624675c172ba38e74aa91238c90d6a87",
+      "text_file": "annual.txt"
+    },
+    {
+      "key": "ess",
+      "url": "https://www.ato.gov.au/businesses-and-organisations/corporate-tax-measures-and-assurance/employee-share-schemes",
+      "final_url": "https://www.ato.gov.au/businesses-and-organisations/corporate-tax-measures-and-assurance/employee-share-schemes",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:14:57.595673+00:00",
+      "sha256": "d1db3881d2daff6e7192f7fe506447fd87cc7978fa3cb8013a9ea98ece603c52",
+      "text_file": "ess.txt"
+    },
+    {
+      "key": "cashflow-index",
+      "url": "https://business.gov.au/finance/cash-flow",
+      "final_url": "https://business.gov.au/finance/cash-flow",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:15:54.580239+00:00",
+      "sha256": "61458502d483c8a3f4638691aa2ba2583e49659fab03221077673a4c68aeb5f3",
+      "text_file": "cashflow-index.txt"
+    },
+    {
+      "key": "valuation",
+      "url": "https://business.gov.au/finance/funding/value-your-business",
+      "final_url": "https://business.gov.au/finance/funding/value-your-business",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:15:55.037765+00:00",
+      "sha256": "42d374468381fff4ec89349a2001429483529301abc7c8e377277b97ff209690",
+      "text_file": "valuation.txt"
+    },
+    {
+      "key": "choose-funding",
+      "url": "https://business.gov.au/finance/funding/choose-your-funding",
+      "final_url": "https://business.gov.au/finance/funding/choose-your-funding",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:15:55.643469+00:00",
+      "sha256": "fd6227383c18917f308ea7f4d8377b5463df42dd44c529a38507ff2e706e0bb4",
+      "text_file": "choose-funding.txt"
+    },
+    {
+      "key": "pitch",
+      "url": "https://business.gov.au/finance/funding/pitch-for-venture-capital",
+      "final_url": "https://business.gov.au/finance/funding/pitch-for-venture-capital",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:15:56.102839+00:00",
+      "sha256": "e6a35d562b8996e8ea78b9b00a20e5133f631116a0b5292a1a1719f59040e05b",
+      "text_file": "pitch.txt"
+    },
+    {
+      "key": "cashflow-statement",
+      "url": "https://business.gov.au/finance/cash-flow/set-up-a-cash-flow-statement",
+      "final_url": "https://business.gov.au/finance/cash-flow/set-up-a-cash-flow-statement",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:24:42.505952+00:00",
+      "sha256": "1ebd8e94fca07b72192a8dd6d034a52e189b5a14ab16cebfe125fc83b02dcfa5",
+      "text_file": "cashflow-statement.txt"
+    },
+    {
+      "key": "cashflow-guide",
+      "url": "https://business.gov.au/guide/guide-to-managing-cash-flow",
+      "final_url": "https://business.gov.au/guide/guide-to-managing-cash-flow",
+      "status": 200,
+      "retrieved_at": "2026-11-29T13:24:43.356359+00:00",
+      "sha256": "04a1bcefd65e73d7cf4ccb88145461fdf898b9880fc4751f034c1c3d81255954",
+      "text_file": "cashflow-guide.txt"
+    }
+  ]
+}

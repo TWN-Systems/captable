@@ -45,7 +45,7 @@ import { NavLink } from "./nav-link";
 
 const navigation = [
   {
-    name: "Overview",
+    name: "Business overview",
     href: "/",
     icon: RiHome2Line,
     activeIcon: RiHome2Fill,
@@ -95,11 +95,15 @@ const navigation = [
     ],
   },
   {
-    name: "Fundraise",
+    name: "Funding",
     href: "/fundraise",
     icon: RiMoneyDollarCircleLine,
     activeIcon: RiMoneyDollarCircleFill,
     subNav: [
+      {
+        name: "Funding & valuation plan",
+        href: "/planning",
+      },
       {
         name: "SAFEs",
         href: "/safes",
@@ -161,6 +165,12 @@ const navigation = [
     href: "/audits",
     icon: RiListIndefinite,
     activeIcon: RiListCheck3,
+  },
+  {
+    name: "Company records",
+    href: "/records",
+    icon: RiFileTextLine,
+    activeIcon: RiFileTextFill,
   },
   {
     name: "Internal data",

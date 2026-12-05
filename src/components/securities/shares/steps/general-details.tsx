@@ -50,13 +50,13 @@ export const humanizeCompanyLegends = (type: string): string => {
     case ShareLegendsEnum.SALE_AND_ROFR:
       return "Sale and ROFR";
     case ShareLegendsEnum.AUSTRALIAN_CORPORATIONS_ACT:
-      return "Corporations Act 2001 (Cth) s.254";
+      return "Australian corporate legend — legal review required";
     case ShareLegendsEnum.AUSTRALIAN_CORPORATIONS_ACT_NOTE:
-      return "Corporations Act 2001 (Cth) s.254(3) note";
+      return "Australian corporate note — legal review required";
     case ShareLegendsEnum.ASX_LISTING_RULES:
-      return "ASX Listing Rules";
+      return "ASX legend — legal review required";
     case ShareLegendsEnum.AUSTRALIAN_CGT:
-      return "Australian CGT treatment";
+      return "Australian tax note — tax review required";
     default:
       return "";
   }
