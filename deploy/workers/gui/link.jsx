@@ -1,3 +1,3 @@
-export default function Link(props) {
-	return <a {...props} />;
+export default function Link({ passHref, prefetch, ...props }) {
+  return <a {...props} />;
 }

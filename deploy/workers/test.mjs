@@ -10,230 +10,279 @@ const email = "admin@example.org";
 const host = "cap.example.org";
 const origin = "https://" + host;
 const sign = (aud = "cap", user = email, expiry = "5m") =>
-	new SignJWT({ email: user })
-		.setProtectedHeader({ alg: "RS256", kid: "test" })
-		.setIssuedAt()
-		.setExpirationTime(expiry)
-		.setAudience(aud)
-		.setSubject("admin-1")
-		.setIssuer(issuer)
-		.sign(privateKey);
+  new SignJWT({ email: user })
+    .setProtectedHeader({ alg: "RS256", kid: "test" })
+    .setIssuedAt()
+    .setExpirationTime(expiry)
+    .setAudience(aud)
+    .setSubject("admin-1")
+    .setIssuer(issuer)
+    .sign(privateKey);
 const auth = await sign();
 const options = (company) => ({
-	modules: [
-		{ type: "ESModule", path: "build/worker.mjs" },
-		{ type: "CompiledWasm", path: "build/captable_edge_bg.wasm" },
-	],
-	compatibilityDate: "2026-08-01",
-	bindings: {
-		COMPANY_ID: company,
-		MODE: "live",
-		COMPANY_NAME: "Test company",
-		CURRENCY: "AUD",
-		CAPTABLE_HOST: host,
-		CAPTABLE_ADMINS: email,
-		ACCESS_AUD: "cap",
-		ACCESS_ISSUER: issuer,
-	},
-	durableObjects: { BOOKS: { className: "CompanyBook", useSQLite: true } },
-	outboundService: async (req) => {
-		assert.equal(req.url, issuer + "/cdn-cgi/access/certs");
-		return Response.json({ keys: [key] });
-	},
+  modules: [
+    { type: "ESModule", path: "build/worker.mjs" },
+    { type: "CompiledWasm", path: "build/captable_edge_bg.wasm" },
+  ],
+  compatibilityDate: "2026-08-01",
+  bindings: {
+    COMPANY_ID: company,
+    MODE: "live",
+    COMPANY_NAME: "Test company",
+    CURRENCY: "AUD",
+    CAPTABLE_HOST: host,
+    CAPTABLE_ADMINS: email,
+    ACCESS_AUD: "cap",
+    ACCESS_ISSUER: issuer,
+  },
+  durableObjects: { BOOKS: { className: "CompanyBook", useSQLite: true } },
+  outboundService: async (req) => {
+    assert.equal(req.url, issuer + "/cdn-cgi/access/certs");
+    return Response.json({ keys: [key] });
+  },
 });
 const mf = new Miniflare(options("one"));
 test.after(() => mf.dispose());
 const send = (path, data, token = auth, source = origin) =>
-	mf.dispatchFetch(origin + "/api/captable/v1/" + path, {
-		method: data ? "POST" : "GET",
-		headers: {
-			"cf-access-jwt-assertion": token,
-			origin: source,
-			"content-type": "application/json",
-		},
-		body: data && JSON.stringify(data),
-	});
+  mf.dispatchFetch(origin + "/api/captable/v1/" + path, {
+    method: data ? "POST" : "GET",
+    headers: {
+      "cf-access-jwt-assertion": token,
+      origin: source,
+      "content-type": "application/json",
+    },
+    body: data && JSON.stringify(data),
+  });
 const plan = {
-	label: "Base",
-	currency: "AUD",
-	tax_basis: "inclusive",
-	start_month: "2026-12",
-	reference: "Synthetic",
-	opening_cash: "100000",
-	valuation_method: "equity_estimate",
-	equity_estimate: "4000000",
-	annual_revenue: "0",
-	revenue_multiple: "0",
-	debt: "0",
-	target_raise: "1000000",
-	committed_raise: "250000",
-	raise_fees: "50000",
-	close_month: "2027-01",
-	months: [
-		{ month: "2026-12", receipts: "10000", payments: "70000" },
-		{ month: "2027-01", receipts: "20000", payments: "70000" },
-	],
+  label: "Base",
+  currency: "AUD",
+  tax_basis: "inclusive",
+  start_month: "2026-12",
+  reference: "Synthetic",
+  opening_cash: "100000",
+  valuation_method: "equity_estimate",
+  equity_estimate: "4000000",
+  annual_revenue: "0",
+  revenue_multiple: "0",
+  debt: "0",
+  target_raise: "1000000",
+  committed_raise: "250000",
+  raise_fees: "50000",
+  close_month: "2027-01",
+  months: [
+    { month: "2026-12", receipts: "10000", payments: "70000" },
+    { month: "2027-01", receipts: "20000", payments: "70000" },
+  ],
 };
 const base = "scenarios/base";
 test("dedicated audience, owner, expiry, origin and input boundaries", async () => {
-	for (const token of [
-		"",
-		await sign("crm"),
-		await sign("cap", "sales@example.org"),
-		await sign("cap", email, "-1m"),
-	])
-		assert.equal((await send(base, null, token)).status, 403);
-	assert.equal(
-		(await send(base, { plan }, auth, "https://example.org")).status,
-		403,
-	);
-	assert.equal(
-		(await send(base, { plan, expectedRevision: 0, companyId: "two" })).status,
-		400,
-	);
-	assert.equal(
-		(await send("preview", { plan: { ...plan, opening_cash: "1.001" } }))
-			.status,
-		422,
-	);
-	assert.equal(
-		(await send("preview", { plan: "x".repeat(140000) })).status,
-		413,
-	);
+  for (const token of [
+    "",
+    await sign("crm"),
+    await sign("cap", "sales@example.org"),
+    await sign("cap", email, "-1m"),
+  ])
+    assert.equal((await send(base, null, token)).status, 403);
+  assert.equal(
+    (await send(base, { plan }, auth, "https://example.org")).status,
+    403,
+  );
+  assert.equal(
+    (await send(base, { plan, expectedRevision: 0, companyId: "two" })).status,
+    400,
+  );
+  assert.equal(
+    (await send("preview", { plan: { ...plan, opening_cash: "1.001" } }))
+      .status,
+    422,
+  );
+  assert.equal(
+    (await send("preview", { plan: "x".repeat(140000) })).status,
+    413,
+  );
 });
 test("preview is stateless, compare-and-save has one winner, history survives company switches", async () => {
-	assert.equal(
-		(await (await send("preview", { plan })).json()).model.post_money,
-		"5000000.00",
-	);
-	assert.equal((await (await send(base)).json()).document, null);
-	const race = await Promise.all(
-		[0, 0].map((expectedRevision) => send(base, { plan, expectedRevision })),
-	);
-	assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
-	const second = await (await send(base, { plan, expectedRevision: 1 })).json();
-	assert.equal(second.document.actor_id, "admin-1");
-	assert.deepEqual(
-		second.history.map((r) => r.revision),
-		[2, 1],
-	);
-	assert.equal(
-		(
-			await send("scenarios/alt", {
-				plan: { ...plan, currency: "USD" },
-				expectedRevision: 0,
-			})
-		).status,
-		200,
-	);
-	const catalog = await (await send("scenarios")).json();
-	assert.equal(catalog.scenarios.length, 2);
-	assert.equal(catalog.comparison_compatible, false);
-	await mf.setOptions(options("two"));
-	assert.equal((await (await send(base)).json()).document, null);
-	await mf.setOptions(options("one"));
-	assert.equal((await (await send(base)).json()).document.revision, 2);
+  assert.equal(
+    (await (await send("preview", { plan })).json()).model.post_money,
+    "5000000.00",
+  );
+  assert.equal((await (await send(base)).json()).document, null);
+  const race = await Promise.all(
+    [0, 0].map((expectedRevision) => send(base, { plan, expectedRevision })),
+  );
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  const second = await (await send(base, { plan, expectedRevision: 1 })).json();
+  assert.equal(second.document.actor_id, "admin-1");
+  assert.deepEqual(
+    second.history.map((r) => r.revision),
+    [2, 1],
+  );
+  assert.equal(
+    (
+      await send("scenarios/alt", {
+        plan: { ...plan, currency: "USD" },
+        expectedRevision: 0,
+      })
+    ).status,
+    200,
+  );
+  const catalog = await (await send("scenarios")).json();
+  assert.equal(catalog.scenarios.length, 2);
+  assert.equal(catalog.comparison_compatible, false);
+  await mf.setOptions(options("two"));
+  assert.equal((await (await send(base)).json()).document, null);
+  await mf.setOptions(options("one"));
+  assert.equal((await (await send(base)).json()).document.revision, 2);
 });
 test("active quantities, unique certificates, no foreign companies", async () => {
-	const share = {
-		companyId: "one",
-		shareClassId: "cs",
-		stakeholderId: "a",
-		certificateId: "A",
-		quantity: 2000000000,
-		status: "ACTIVE",
-	};
-	const preview = (shares) => send("ownership/preview", { shares });
-	const result = await (
-		await preview([
-			share,
-			{ ...share, certificateId: "B" },
-			{ ...share, certificateId: "C", status: "SIGNED" },
-		])
-	).json();
-	assert.equal(result.activeShares, "4000000000");
-	assert.equal(result.holdings[0].quantity, result.activeShares);
-	for (const rows of [
-		[share, share],
-		[{ ...share, companyId: "two" }],
-		[{ ...share, quantity: -1 }],
-	])
-		assert.equal((await preview(rows)).status, 422);
+  const share = {
+    companyId: "one",
+    shareClassId: "cs",
+    stakeholderId: "a",
+    certificateId: "A",
+    quantity: 2000000000,
+    status: "ACTIVE",
+  };
+  const preview = (shares) => send("ownership/preview", { shares });
+  const result = await (
+    await preview([
+      share,
+      { ...share, certificateId: "B" },
+      { ...share, certificateId: "C", status: "SIGNED" },
+    ])
+  ).json();
+  assert.equal(result.activeShares, "4000000000");
+  assert.equal(result.holdings[0].quantity, result.activeShares);
+  for (const rows of [
+    [share, share],
+    [{ ...share, companyId: "two" }],
+    [{ ...share, quantity: -1 }],
+  ])
+    assert.equal((await preview(rows)).status, 422);
 });
 test("protected UI and atomic import with revision and share readback", async () => {
-	const next = options("three");
-	next.bindings.MODE = "preview";
-	await mf.setOptions(next);
-	const page = (token) =>
-		mf.dispatchFetch(origin + "/", {
-			headers: { "cf-access-jwt-assertion": token },
-		});
-	assert.equal((await page("")).status, 403);
-	assert.match(await (await page(auth)).text(), /app.js/);
-	assert.equal((await send(base, { plan, expectedRevision: 0 })).status, 423);
-	next.bindings.MODE = "import";
-	await mf.setOptions(next);
-	const doc = {
-		revision: 1,
-		saved_at: "1700000000",
-		actor_id: "original",
-		plan,
-	};
-	const source = {
-		companyId: "three",
-		name: "Test company",
-		currency: "AUD",
-		records: [],
-		shares: [
-			{
-				companyId: "three",
-				shareClassId: "cs",
-				stakeholderId: "a",
-				certificateId: "A",
-				quantity: 20,
-				status: "ACTIVE",
-			},
-		],
-		scenarios: [{ id: "base", documents: [doc, { ...doc, revision: 2 }] }],
-	};
-	assert.equal(
-		(await send("migration", { ...source, companyId: "two" })).status,
-		422,
-	);
-	assert.equal(
-		(
-			await send("migration", {
-				...source,
-				scenarios: [{ id: "base", documents: [doc, doc] }],
-			})
-		).status,
-		422,
-	);
-	const receipt = await send("migration", source);
-	assert.equal(receipt.status, 200);
-	assert.equal((await receipt.json()).revisions, 2);
-	assert.equal((await send("migration", source)).status, 409);
-	assert.equal(
-		(await (await send("ownership")).json()).snapshot.activeShares,
-		"20",
-	);
-	assert.equal((await (await send(base)).json()).document.actor_id, "original");
+  const next = options("three");
+  next.bindings.MODE = "preview";
+  await mf.setOptions(next);
+  const page = (token) =>
+    mf.dispatchFetch(origin + "/", {
+      headers: { "cf-access-jwt-assertion": token },
+    });
+  assert.equal((await page("")).status, 403);
+  assert.match(await (await page(auth)).text(), /app.js/);
+  assert.equal((await send(base, { plan, expectedRevision: 0 })).status, 423);
+  next.bindings.MODE = "import";
+  await mf.setOptions(next);
+  const doc = {
+    revision: 1,
+    saved_at: "1700000000",
+    actor_id: "original",
+    plan,
+  };
+  const source = {
+    companyId: "three",
+    name: "Test company",
+    currency: "AUD",
+    records: [],
+    shares: [
+      {
+        companyId: "three",
+        shareClassId: "cs",
+        stakeholderId: "a",
+        certificateId: "A",
+        quantity: 20,
+        status: "ACTIVE",
+      },
+    ],
+    scenarios: [{ id: "base", documents: [doc, { ...doc, revision: 2 }] }],
+  };
+  assert.equal(
+    (await send("migration", { ...source, companyId: "two" })).status,
+    422,
+  );
+  assert.equal(
+    (
+      await send("migration", {
+        ...source,
+        scenarios: [{ id: "base", documents: [doc, doc] }],
+      })
+    ).status,
+    422,
+  );
+  const receipt = await send("migration", source);
+  assert.equal(receipt.status, 200);
+  assert.equal((await receipt.json()).revisions, 2);
+  assert.equal((await send("migration", source)).status, 409);
+  assert.equal(
+    (await (await send("ownership")).json()).snapshot.activeShares,
+    "20",
+  );
+  assert.equal((await (await send(base)).json()).document.actor_id, "original");
 });
 test("private R2 snapshot imports only the bound company key", async () => {
-	const next = options("four");
-	next.bindings.MODE = "import";
-	next.r2Buckets = ["SNAPSHOTS"];
-	await mf.setOptions(next);
-	const bucket = await mf.getR2Bucket("SNAPSHOTS");
-	const snapshot = {
-		companyId: "four",
-		name: "Test company",
-		currency: "AUD",
-		records: [],
-		shares: [],
-		scenarios: [],
-	};
-	await bucket.put("captable/v1/four.json", JSON.stringify(snapshot));
-	assert.equal((await send("migration", snapshot)).status, 400);
-	assert.equal((await send("migration", { from: "r2" })).status, 200);
+  const next = options("four");
+  next.bindings.MODE = "import";
+  next.r2Buckets = ["SNAPSHOTS"];
+  await mf.setOptions(next);
+  const bucket = await mf.getR2Bucket("SNAPSHOTS");
+  const snapshot = {
+    companyId: "four",
+    name: "Test company",
+    currency: "AUD",
+    records: [],
+    shares: [],
+    scenarios: [],
+  };
+  await bucket.put("captable/v1/four.json", JSON.stringify(snapshot));
+  assert.equal((await send("migration", snapshot)).status, 400);
+  assert.equal((await send("migration", { from: "r2" })).status, 200);
+});
+test("MCP session is audience-bound, read-only and sees the same clean workspace", async () => {
+  const next = options("clean");
+  next.bindings.MCP_AUD = "cap-mcp";
+  await mf.setOptions(next);
+  const token = await sign("cap-mcp");
+  const rpc = (method, params = {}, jwt = token) =>
+    mf.dispatchFetch(origin + "/mcp", {
+      method: "POST",
+      headers: {
+        "cf-access-jwt-assertion": jwt,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  for (const jwt of [
+    auth,
+    await sign("crm-mcp"),
+    await sign("cap-mcp", "other@example.org"),
+  ])
+    assert.equal((await rpc("tools/list", {}, jwt)).status, 403);
+  assert.equal(
+    (await (await rpc("initialize", { protocolVersion: "2025-11-25" })).json())
+      .result.serverInfo.name,
+    "twn-captable",
+  );
+  const list = (await (await rpc("tools/list")).json()).result.tools;
+  assert.equal(list.length, 6);
+  assert.ok(list.every((tool) => tool.annotations.readOnlyHint));
+  const tool = async (name, args = {}) =>
+    JSON.parse(
+      (await (await rpc("tools/call", { name, arguments: args })).json()).result
+        .content[0].text,
+    );
+  assert.equal((await tool("list_scenarios")).scenarios.length, 0);
+  assert.equal(
+    (await tool("preview_scenario", { plan })).post_money,
+    "5000000.00",
+  );
+  assert.equal((await send(base, { plan, expectedRevision: 0 })).status, 200);
+  assert.equal(
+    (await tool("read_scenario", { scenarioId: "base" })).document.revision,
+    1,
+  );
+  assert.equal((await tool("list_scenarios")).scenarios.length, 1);
+  assert.equal(
+    (await (await rpc("tools/call", { name: "save" })).json()).error.code,
+    -32602,
+  );
 });
