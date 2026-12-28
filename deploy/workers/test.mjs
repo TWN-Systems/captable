@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Miniflare } from "miniflare";
+import { generateKeyPair, SignJWT, exportJWK } from "jose";
+
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const key = { ...(await exportJWK(publicKey)), kid: "test" };
+const issuer = "https://fixture.cloudflareaccess.com";
+const email = "admin@example.org";
+const host = "cap.example.org";
+const origin = "https://" + host;
+const sign = (aud = "cap", user = email, expiry = "5m") =>
+	new SignJWT({ email: user })
+		.setProtectedHeader({ alg: "RS256", kid: "test" })
+		.setIssuedAt()
+		.setExpirationTime(expiry)
+		.setAudience(aud)
+		.setSubject("admin-1")
+		.setIssuer(issuer)
+		.sign(privateKey);
+const auth = await sign();
+const options = (company) => ({
+	modules: [
+		{ type: "ESModule", path: "build/worker.mjs" },
+		{ type: "CompiledWasm", path: "build/captable_edge_bg.wasm" },
+	],
+	compatibilityDate: "2026-08-01",
+	bindings: {
+		COMPANY_ID: company,
+		CAPTABLE_HOST: host,
+		CAPTABLE_ADMINS: email,
+		ACCESS_AUD: "cap",
+		ACCESS_ISSUER: issuer,
+	},
+	durableObjects: { BOOKS: { className: "CompanyBook", useSQLite: true } },
+	outboundService: async (req) => {
+		assert.equal(req.url, issuer + "/cdn-cgi/access/certs");
+		return Response.json({ keys: [key] });
+	},
+});
+const mf = new Miniflare(options("one"));
+test.after(() => mf.dispose());
+const send = (path, data, token = auth, source = origin) =>
+	mf.dispatchFetch(origin + "/api/captable/v1/" + path, {
+		method: data ? "POST" : "GET",
+		headers: {
+			"cf-access-jwt-assertion": token,
+			origin: source,
+			"content-type": "application/json",
+		},
+		body: data && JSON.stringify(data),
+	});
+const plan = {
+	label: "Base",
+	currency: "AUD",
+	tax_basis: "inclusive",
+	start_month: "2026-12",
+	reference: "Synthetic",
+	opening_cash: "100000",
+	valuation_method: "equity_estimate",
+	equity_estimate: "4000000",
+	annual_revenue: "0",
+	revenue_multiple: "0",
+	debt: "0",
+	target_raise: "1000000",
+	committed_raise: "250000",
+	raise_fees: "50000",
+	close_month: "2027-01",
+	months: [
+		{ month: "2026-12", receipts: "10000", payments: "70000" },
+		{ month: "2027-01", receipts: "20000", payments: "70000" },
+	],
+};
+const base = "scenarios/base";
+test("dedicated audience, owner, expiry, origin and input boundaries", async () => {
+	for (const token of [
+		"",
+		await sign("crm"),
+		await sign("cap", "sales@example.org"),
+		await sign("cap", email, "-1m"),
+	])
+		assert.equal((await send(base, null, token)).status, 403);
+	assert.equal(
+		(await send(base, { plan }, auth, "https://example.org")).status,
+		403,
+	);
+	assert.equal(
+		(await send(base, { plan, expectedRevision: 0, companyId: "two" })).status,
+		400,
+	);
+	assert.equal(
+		(await send("preview", { plan: { ...plan, opening_cash: "1.001" } }))
+			.status,
+		422,
+	);
+	assert.equal(
+		(await send("preview", { plan: "x".repeat(140000) })).status,
+		413,
+	);
+});
+test("preview is stateless, compare-and-save has one winner, history survives company switches", async () => {
+	assert.equal(
+		(await (await send("preview", { plan })).json()).model.post_money,
+		"5000000.00",
+	);
+	assert.equal((await (await send(base)).json()).document, null);
+	const race = await Promise.all(
+		[0, 0].map((expectedRevision) => send(base, { plan, expectedRevision })),
+	);
+	assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+	const second = await (await send(base, { plan, expectedRevision: 1 })).json();
+	assert.equal(second.document.actor_id, "admin-1");
+	assert.deepEqual(
+		second.history.map((r) => r.revision),
+		[2, 1],
+	);
+	assert.equal(
+		(
+			await send("scenarios/alt", {
+				plan: { ...plan, currency: "USD" },
+				expectedRevision: 0,
+			})
+		).status,
+		200,
+	);
+	const catalog = await (await send("scenarios")).json();
+	assert.equal(catalog.scenarios.length, 2);
+	assert.equal(catalog.comparison_compatible, false);
+	await mf.setOptions(options("two"));
+	assert.equal((await (await send(base)).json()).document, null);
+	await mf.setOptions(options("one"));
+	assert.equal((await (await send(base)).json()).document.revision, 2);
+});
+test("active quantities, unique certificates, no foreign companies", async () => {
+	const share = {
+		companyId: "one",
+		shareClassId: "cs",
+		stakeholderId: "a",
+		certificateId: "A",
+		quantity: 2000000000,
+		status: "ACTIVE",
+	};
+	const preview = (shares) => send("ownership/preview", { shares });
+	const result = await (
+		await preview([
+			share,
+			{ ...share, certificateId: "B" },
+			{ ...share, certificateId: "C", status: "SIGNED" },
+		])
+	).json();
+	assert.equal(result.activeShares, "4000000000");
+	assert.equal(result.holdings[0].quantity, result.activeShares);
+	for (const rows of [
+		[share, share],
+		[{ ...share, companyId: "two" }],
+		[{ ...share, quantity: -1 }],
+	])
+		assert.equal((await preview(rows)).status, 422);
+});
