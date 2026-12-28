@@ -452,6 +452,19 @@ async function handle(req, env) {
     const receipt = await book().restore(source, actor);
     return receipt.error ? fail(receipt.status, receipt.error) : reply(receipt);
   }
+  if (url.pathname === root + "/preview/provenance") {
+    if (!live) return fail(423, "Workspace not live");
+    let input;
+    try {
+      input = await body(req);
+    } catch (e) {
+      return e instanceof Response ? e : fail(400, "Invalid JSON");
+    }
+    const result = JSON.parse(
+      evaluate(env.COMPANY_ID, "forecast_with_provenance", JSON.stringify(input)),
+    );
+    return result.error ? fail(422, result.error) : reply(result);
+  }
   if (match && !live)
     return fail(423, "Saving disabled until migration is verified");
   const ownership = url.pathname === root + "/ownership/preview";

@@ -59,7 +59,7 @@ test("reader cannot mutate; writer sees only draft tool, cannot impersonate or r
   };
   const call=(name,arguments_)=>({name,arguments:arguments_});
   const read=await (await rpc("tools/list",{})).json();
-  assert.equal(read.result.tools.length,7);
+  assert.equal(read.result.tools.length,8);
   assert.ok(read.result.tools.every(t=>t.annotations.readOnlyHint));
   assert.equal((await (await rpc("tools/call",call("save_draft_scenario",args))).json()).error.code,-32602);
   const list=await (await rpc("tools/list",{},actor)).json();

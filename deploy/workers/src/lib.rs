@@ -1,5 +1,7 @@
 #[path = "../../../finance-engine/src/lib.rs"]
 pub mod finance;
+mod provenance;
+pub use provenance::forecast_with_provenance;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -69,6 +71,7 @@ pub fn ownership(company: &str, raw: &str) -> Result<Value, String> {
 pub fn evaluate(company: &str, operation: &str, raw: &str) -> String {
     let result = match operation {
         "forecast" => forecast(raw),
+        "forecast_with_provenance" => forecast_with_provenance(company, raw),
         "ownership" => ownership(company, raw),
         _ => Err("Unsupported operation".into()),
     };

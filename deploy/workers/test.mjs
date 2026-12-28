@@ -263,7 +263,7 @@ test("MCP session is audience-bound, read-only and sees the same clean workspace
     "twn-captable",
   );
   const list = (await (await rpc("tools/list")).json()).result.tools;
-  assert.equal(list.length, 7);
+  assert.equal(list.length, 8);
   assert.ok(list.every((tool) => tool.annotations.readOnlyHint));
   const tool = async (name, args = {}) =>
     JSON.parse(
@@ -386,4 +386,35 @@ test("separate default-off draft MCP audience uses the existing company scenario
   await mf.setOptions(other);
   assert.equal((await (await send("scenarios/draft_base")).json()).document,null);
   assert.equal((await call()).status,403);
+});
+
+test("evidenced monthly cash preview uses exact Rust totals, never saves", async () => {
+  const next=options("evidence-clean");
+  next.bindings.MCP_AUD="cap-mcp";
+  await mf.setOptions(next);
+  const src=(kind,id)=>({company_id:"evidence-clean",kind,id,revision:"v1"});
+  const evidence={company_id:"evidence-clean",currency:"AUD",lines:[
+    {month:"2026-12",currency:"AUD",flow:"receipts",classification:"settled",amount:"10000",source:src("settlement","paid1"),linked_source:src("invoice","invoice1")},
+    {month:"2026-12",currency:"AUD",flow:"payments",classification:"modeled",amount:"70000",source:src("assumption","cost1")},
+    {month:"2027-01",currency:"AUD",flow:"receipts",classification:"modeled",amount:"20000",source:src("crm_opportunity","opp1")},
+    {month:"2027-01",currency:"AUD",flow:"payments",classification:"modeled",amount:"70000",source:src("assumption","cost2")},
+  ]};
+  const input={plan,evidence};
+  const rest=await send("preview/provenance",input);
+  assert.equal(rest.status,200);
+  const value=await rest.json();
+  assert.equal(value.evidence_admission.source_authority_verified,false);
+  assert.equal(value.model.post_money,"5000000.00");
+  const mcpToken=await sign("cap-mcp");
+  const call=(args=input,token=mcpToken)=>mf.dispatchFetch(origin+"/mcp",{
+    method:"POST",headers:{"cf-access-jwt-assertion":token,"content-type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"preview_evidenced_scenario",arguments:args}}),
+  });
+  const rpc=(await (await call()).json()).result;
+  assert.equal(rpc.isError,false);
+  assert.deepEqual(JSON.parse(rpc.content[0].text),value);
+  assert.equal((await call(input,auth)).status,403);
+  assert.equal((await send("preview/provenance",{...input,evidence:{...evidence,company_id:"other"}})).status,422);
+  assert.equal((await send("preview/provenance",{...input,evidence:{...evidence,lines:evidence.lines.slice(1)}})).status,422);
+  assert.equal((await (await send("scenarios")).json()).scenarios.length,0);
 });

@@ -21,6 +21,10 @@ const readCatalog = {
     {},
   ],
   company_records: ["List company record summaries", {}],
+  preview_evidenced_scenario: [
+    "Preview monthly cash forecast with typed caller-asserted provenance and exact arithmetic; no source verification or save",
+    { plan: {type:"object"}, evidence: {type:"object"} },
+  ],
   preview_scenario: [
     "Calculate a forecast from a FinancePlan without saving it. Money fields are decimal strings.",
     { plan: { type: "object" } },
@@ -140,6 +144,10 @@ export async function serve(req, body, book, env, evaluate, verifiedDraftActor =
   }
   if (env.MODE !== "live")
     return respond({ error: "Workspace not live" }, true);
+  if (name === "preview_evidenced_scenario") {
+    const result = JSON.parse(evaluate(env.COMPANY_ID, "forecast_with_provenance", JSON.stringify(args)));
+    return respond(result, Boolean(result.error));
+  }
   if (name === "list_scenarios") return respond(await book().list());
   if (name === "read_scenario")
     return respond(await book().scenario(args.scenarioId, null));
