@@ -1,3 +1,4 @@
+import { client, style } from "./build/ui.js";
 import { DurableObject } from "cloudflare:workers";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { initSync, evaluate } from "./build/captable_edge.js";
@@ -14,6 +15,8 @@ async function principal(req, env) {
 		!env.ACCESS_AUD ||
 		!env.CAPTABLE_ADMINS ||
 		!valid(env.COMPANY_ID) ||
+		!["preview", "live", "import"].includes(env.MODE) ||
+		(env.MODE !== "preview" && env.COMPANY_ID === "unassigned") ||
 		new URL(req.url).origin !== "https://" + env.CAPTABLE_HOST
 	)
 		return;
@@ -94,6 +97,107 @@ export class CompanyBook extends DurableObject {
 		ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS revisions(
       scenario TEXT NOT NULL, version INTEGER NOT NULL, document TEXT NOT NULL, summary TEXT NOT NULL,
       PRIMARY KEY(scenario, version))`);
+	}
+
+	snapshot() {
+		return this.ctx.storage.kv.get("source") ?? null;
+	}
+
+	restore(source, actor) {
+		const storage = this.ctx.storage;
+		if (
+			this.env.MODE !== "import" ||
+			source?.companyId !== this.env.COMPANY_ID ||
+			source.name !== this.env.COMPANY_NAME ||
+			source.currency !== this.env.CURRENCY ||
+			!Array.isArray(source.scenarios) ||
+			source.scenarios.length > 32 ||
+			!Array.isArray(source.shares) ||
+			!Array.isArray(source.records) ||
+			source.records.some(
+				(r) =>
+					r?.companyId !== source.companyId ||
+					!valid(r.id) ||
+					typeof r.kind !== "string" ||
+					typeof r.title !== "string" ||
+					(r.detail !== null && typeof r.detail !== "string"),
+			)
+		)
+			return { error: "Company or format mismatch", status: 422 };
+		const projection = JSON.parse(
+			evaluate(source.companyId, "ownership", JSON.stringify(source.shares)),
+		);
+		if (projection.error) return { error: projection.error, status: 422 };
+		const seen = new Set(),
+			rows = [];
+		for (const item of source.scenarios) {
+			if (
+				!valid(item?.id) ||
+				seen.has(item.id) ||
+				!Array.isArray(item.documents) ||
+				!item.documents.length
+			)
+				return { error: "Invalid scenario", status: 422 };
+			seen.add(item.id);
+			for (const [index, doc] of item.documents.entries()) {
+				if (
+					doc?.revision !== index + 1 ||
+					!valid(doc.actor_id) ||
+					typeof doc.saved_at !== "string" ||
+					!/^\d{1,12}$/.test(doc.saved_at) ||
+					!doc.plan
+				)
+					return { error: "Invalid revision chain", status: 422 };
+				const result = JSON.parse(
+					evaluate(source.companyId, "forecast", JSON.stringify(doc.plan)),
+				);
+				if (!result.model) return { error: "Invalid forecast", status: 422 };
+				rows.push([
+					item.id,
+					doc.revision,
+					JSON.stringify(doc),
+					JSON.stringify(
+						summary(item.id, { ...doc, plan: result.plan }, result.model),
+					),
+				]);
+			}
+		}
+		return storage.transactionSync(() => {
+			if (
+				this.snapshot() ||
+				storage.sql.exec("SELECT 1 FROM revisions LIMIT 1").toArray().length
+			)
+				return { error: "Destination is not empty", status: 409 };
+			for (const row of rows) {
+				storage.sql.exec("INSERT INTO revisions VALUES(?,?,?,?)", ...row);
+				const saved = storage.sql
+					.exec(
+						"SELECT document FROM revisions WHERE scenario=? AND version=?",
+						row[0],
+						row[1],
+					)
+					.one();
+				if (saved.document !== row[2]) throw Error("Readback mismatch");
+			}
+			const receipt = {
+				actor,
+				at: new Date().toISOString(),
+				scenarios: seen.size,
+				revisions: rows.length,
+				shares: source.shares.length,
+				records: source.records.length,
+			};
+			const saved = {
+				receipt,
+				projection,
+				shares: source.shares,
+				records: source.records,
+			};
+			storage.kv.put("source", saved);
+			if (JSON.stringify(this.snapshot()) !== JSON.stringify(saved))
+				throw Error("Snapshot mismatch");
+			return receipt;
+		});
 	}
 
 	list() {
@@ -213,6 +317,55 @@ async function handle(req, env) {
 	const match = url.pathname.match(
 		/^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})$/,
 	);
+	const live = env.MODE === "live";
+	const preview = env.MODE === "preview";
+	if (req.method === "GET") {
+		const headers = {
+			"Cache-Control": "private, no-store",
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy":
+				"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+			"Referrer-Policy": "no-referrer",
+		};
+		const asset = (content, type) =>
+			new Response(content, {
+				headers: { ...headers, "Content-Type": type + "; charset=utf-8" },
+			});
+		if (
+			[
+				"/",
+				"/company",
+				"/company/fundraise/planning",
+				"/company/records",
+				"/company/captable",
+			].includes(url.pathname)
+		)
+			return asset(
+				`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CapTable · TWN Group</title><link rel="stylesheet" href="/style.css"></head><body data-mode="${live ? "live" : "preview"}"><div id="app"></div><script defer src="/app.js"></script></body></html>`,
+				"text/html",
+			);
+		if (url.pathname === "/app.js") return asset(client, "text/javascript");
+		if (url.pathname === "/style.css") return asset(style, "text/css");
+		if (url.pathname === root + "/company")
+			return reply({ live, name: env.COMPANY_NAME, currency: env.CURRENCY });
+		if (url.pathname === root + "/ownership")
+			return reply({
+				snapshot: preview
+					? null
+					: ((await book().snapshot())?.projection ?? null),
+			});
+		if (url.pathname === root + "/records")
+			return reply({
+				records: preview ? null : ((await book().snapshot())?.records ?? null),
+			});
+		if (url.pathname === root + "/migration")
+			return reply({
+				receipt: preview ? null : ((await book().snapshot())?.receipt ?? null),
+			});
+		if (preview && (match || url.pathname === root + "/scenarios"))
+			return reply(empty());
+	}
+
 	if (req.method === "GET") {
 		if (url.pathname === root + "/scenarios") return reply(await book().list());
 		if (match) return reply(await book().scenario(match[1], null));
@@ -224,6 +377,28 @@ async function handle(req, env) {
 		req.headers.get("content-type")?.split(";")[0] !== "application/json"
 	)
 		return fail(403, "Forbidden");
+	if (url.pathname === root + "/migration" && env.MODE === "import") {
+		let source;
+		try {
+			source = await body(req);
+		} catch {
+			return fail(400, "Invalid or oversized snapshot");
+		}
+		if (env.SNAPSHOTS) {
+			if (source?.from !== "r2" || Object.keys(source).length !== 1)
+				return fail(400, "Use bound snapshot");
+			const object = await env.SNAPSHOTS.get(
+				"captable/v1/" + env.COMPANY_ID + ".json",
+			);
+			if (!object || object.size > 131072)
+				return fail(422, "Missing or oversized snapshot");
+			source = await object.json();
+		}
+		const receipt = await book().restore(source, actor);
+		return receipt.error ? fail(receipt.status, receipt.error) : reply(receipt);
+	}
+	if (match && !live)
+		return fail(423, "Saving disabled until migration is verified");
 	const ownership = url.pathname === root + "/ownership/preview";
 	if (!match && !ownership && url.pathname !== root + "/preview")
 		return fail(404, "Unknown route");

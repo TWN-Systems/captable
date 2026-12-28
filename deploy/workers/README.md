@@ -1,44 +1,48 @@
-# CapTable planning Worker
+# CapTable planning on Workers
 
-This is an opt-in backend for one legal company per deployment. The existing Next.js app still uses its local binary and Prisma. No production route, data transfer, email or securities transaction is part of this change.
+This Worker bundles the original FinanceWorkspace component from the Next.js dashboard. Its query adapter calls Rust/Wasm forecasts and SQLite Durable Objects. Both the overview and funding routes support previews. The company records and ownership routes display imported projections only. The legacy application remains authoritative for the other modules.
 
-## Local verification
+## Reproduce
 
-Use Rust with the wasm32-unknown-unknown target, wasm-bindgen-cli 0.2.131 and Node 24. From deploy/workers run:
+Run from deploy/workers with Node 24, Rust and wasm-bindgen-cli 0.2.131.
 
     rustup target add wasm32-unknown-unknown
     cargo install --locked wasm-bindgen-cli --version 0.2.131
     npm ci
+    npm install --prefix gui --ignore-scripts
     npm test
     npx wrangler deploy --dry-run -c wrangler.example.jsonc
 
-Tests run the existing Rust library suite and exercise the built Wasm in Miniflare using synthetic Access assertions, a local signing key and SQLite. No Cloudflare account is required.
+The native captable-edge crate exposes forecast(plan_json) and ownership(authorized_company_id, shares_json) to Nexus without compiling Wasm dependencies. Finance calculations use the original finance-engine/src/lib.rs directly. The caller remains responsible for resolving the authorised company.
 
-## Platform boundary
+## Access and storage
 
-Nexus can use this crate as a Rust path dependency named captable-edge and call captable_edge::forecast(plan_json) or captable_edge::ownership(authorized_company_id, shares_json). The native target excludes the Wasm bindings. The finance module compiles the repository's original finance-engine/src/lib.rs directly to avoid the CLI's Unix filesystem dependencies. Keep the repository layout intact. The host must resolve company permissions before calling either function.
+Use one Worker, Access audience and BOOKS namespace per legal company. In the ignored wrangler.jsonc set CAPTABLE_HOST to the exact hostname, ACCESS_ISSUER to the team HTTPS origin, ACCESS_AUD to the dedicated app audience, and CAPTABLE_ADMINS to the comma-separated verified emails of approved administrators. Require GitHub at Access. Never share a CRM audience. Use COMPANY_ID from Prisma, COMPANY_NAME and CURRENCY. Keep direct public previews off. The placement hint is Oceania.
 
-The HTTP adapter follows CRM's signed Access identity pattern. Give CapTable a separate audience, exact hostname, administrator list and BOOKS namespace. A CRM sign-in alone confers no financial access. Never infer the legal entity from a sales brand. Keep the mapping between Nexus tenant, company and authorised administrator explicit. A future Nexus facade should enforce the existing company update permission and map the verified subject to a Nexus account. No direct Nexus connection or CRM database access is needed for this module.
+- MODE preview with COMPANY_ID unassigned allows planning previews, supplies an empty planning view and rejects saves. It does not represent a verified empty source.
+- MODE import allows a single complete snapshot into an empty object. Only deploy after mapping the legal company. Planning saves are locked.
+- MODE live enables revision creation. Use only after independently verifying the imported company, counts, share totals, history and forecast outputs. Disable the import binding. Never reuse an existing company deployment for a different company.
 
-## HTTP contract
+## Data migration
 
-Paths are relative to /api/captable/v1. POST requires same-origin Origin, application/json and at most 128 KiB. Every route requires the dedicated Access assertion. Use the plan and FinanceReply shapes in src/lib/business-finance/types.ts at repository root.
+Keep a full backup of the source and stop legacy edits during the final export. Run export.py inside the source network using read-only PostgreSQL access via the existing libpq service environment. Use an absolute private output path outside the repo. Requires Python 3 and psql.
 
-| Method and path | Behaviour |
-| --- | --- |
-| POST /preview | Supply {"plan":…} for a stateless forecast. |
-| GET /scenarios | Latest summaries and comparison compatibility across currency, tax basis and period. |
-| GET /scenarios/base | Current document and last 20 revisions. Replace base with a scenario ID. |
-| POST /scenarios/base | Supply {"expectedRevision":0,"plan":…} to create. Use the current revision to append. On HTTP 409 reload and reconcile. |
-| POST /ownership/preview | Supply {"shares":[…]} containing only companyId, certificateId, stakeholderId, shareClassId, quantity and status per Prisma Share row. |
+    python3 export.py COMPANY_ID /private/company.json --plans /srv/captable/local/finance-plans
 
-Ownership is a projection of supplied rows only. It counts ACTIVE shares by holder and class, returns quantities as decimal strings and never persists rows. It does not establish completeness, fully diluted ownership, voting power or vesting. Omit names, contact information and tax identifiers.
+For an existing IotaDB JSON snapshot in durable RESP row captable:v1:COMPANY_ID, use the following command with a local redis-cli and IOTADB_RESP_PORT (default 6379).
 
-Scenario IDs use 1–100 ASCII letters, digits, underscores or hyphens. The object serialises changes inside SQLite transactions, limits the catalog to 32 scenarios and retains all revisions. The stored actor is the verified Access subject. The timestamp is Unix seconds as a string. Oceania is a placement hint.
+    python3 export.py COMPANY_ID /private/company.json --iotadb
 
-## Before rollout
+These are source adapters. Durable Objects hold live state. The exporter selects company metadata, Share projection, record summaries and planning revisions. It excludes bank details, full officer files, tax values, shareholder contact details, documents, options, SAFEs, user accounts and memberships. Do not retire the original store. Confirm the source plan directory, even when no revisions are present. The snapshot size limit is 128 KiB. Oversized inputs require a separate migration. Do not split them across imports.
 
-1. Copy wrangler.example.jsonc to the ignored wrangler.jsonc. Use a unique Worker name per company. Set COMPANY_ID to its immutable Prisma ID. Never reuse an existing deployment for another company.
-2. Create a dedicated GitHub-only Cloudflare Access app for the exact host. Restrict access to approved company administrators. Set ACCESS_ISSUER to the team HTTPS origin, ACCESS_AUD to this app's audience, CAPTABLE_HOST to the bare hostname and CAPTABLE_ADMINS to the matching comma-separated verified emails. Empty settings deny access.
-3. Leave public previews and workers.dev disabled. Build, dry-run and verify bindings before adding a protected route. First use a separate test deployment with synthetic data. Check denied unauthenticated reads, then save and reload a synthetic scenario with an approved account.
-4. Before switching the UI, reconcile any existing filesystem revisions, approve retention and backup arrangements, and add an authenticated adapter for the finance router. Do not dual-write the legacy and Worker stores. To back out before cutover, remove the route and retain the namespace.
+From an authenticated administrator on the same origin, POST the JSON to /api/captable/v1/migration with application/json. Alternatively bind a private R2 bucket as SNAPSHOTS, put the export at captable/v1/COMPANY_ID.json and POST {"from":"r2"} instead. No arbitrary bucket or key is accepted. GET the same endpoint for the receipt. The transaction checks company IDs, positive quantities, unique certificates, consecutive revisions and exact readback. New revisions use the verified Access subject. History returns the latest 20 while SQLite retains all revisions. On mismatch keep the source primary and preserve both copies.
+
+## Open Compute
+
+Cloudflare is the current host. For the future Open Compute v4 control API, package the same module Worker and compiled Wasm without changing the application or using the legacy container. Use a target-specific config in plain JSON. On an empty target only:
+
+    node portable.mjs wrangler.jsonc --initial
+
+The ignored build directory contains upload.bin, content-type.txt and sha256.json. Use the target's authenticated v4 deployment client to PUT the multipart body with that Content-Type to /client/v4/accounts/{account}/workers/scripts/{name}. Omit --initial after the initial SQLite class migration. This packages code and bindings, not stored data or DNS. Keep Cloudflare Access in front of the target and check issuer key retrieval and origin restrictions. Do not assume a local deployment supplies GitHub identity.
+
+Before cutover, verify the specific target's compiled Wasm modules, Durable Object RPC, getByName, SQLite transactionSync, synchronous storage.kv and any R2 binding. In a synthetic company run the same cases as test.mjs, including denied requests, restore, duplicate rejection, two competing saves and restart readback. Compare the module digests and verify authenticated browser preview and reload. Miniflare exercises workerd locally. It does not certify the Open Compute control plane.

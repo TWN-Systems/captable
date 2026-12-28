@@ -27,6 +27,9 @@ const options = (company) => ({
 	compatibilityDate: "2026-08-01",
 	bindings: {
 		COMPANY_ID: company,
+		MODE: "live",
+		COMPANY_NAME: "Test company",
+		CURRENCY: "AUD",
 		CAPTABLE_HOST: host,
 		CAPTABLE_ADMINS: email,
 		ACCESS_AUD: "cap",
@@ -156,4 +159,81 @@ test("active quantities, unique certificates, no foreign companies", async () =>
 		[{ ...share, quantity: -1 }],
 	])
 		assert.equal((await preview(rows)).status, 422);
+});
+test("protected UI and atomic import with revision and share readback", async () => {
+	const next = options("three");
+	next.bindings.MODE = "preview";
+	await mf.setOptions(next);
+	const page = (token) =>
+		mf.dispatchFetch(origin + "/", {
+			headers: { "cf-access-jwt-assertion": token },
+		});
+	assert.equal((await page("")).status, 403);
+	assert.match(await (await page(auth)).text(), /app.js/);
+	assert.equal((await send(base, { plan, expectedRevision: 0 })).status, 423);
+	next.bindings.MODE = "import";
+	await mf.setOptions(next);
+	const doc = {
+		revision: 1,
+		saved_at: "1700000000",
+		actor_id: "original",
+		plan,
+	};
+	const source = {
+		companyId: "three",
+		name: "Test company",
+		currency: "AUD",
+		records: [],
+		shares: [
+			{
+				companyId: "three",
+				shareClassId: "cs",
+				stakeholderId: "a",
+				certificateId: "A",
+				quantity: 20,
+				status: "ACTIVE",
+			},
+		],
+		scenarios: [{ id: "base", documents: [doc, { ...doc, revision: 2 }] }],
+	};
+	assert.equal(
+		(await send("migration", { ...source, companyId: "two" })).status,
+		422,
+	);
+	assert.equal(
+		(
+			await send("migration", {
+				...source,
+				scenarios: [{ id: "base", documents: [doc, doc] }],
+			})
+		).status,
+		422,
+	);
+	const receipt = await send("migration", source);
+	assert.equal(receipt.status, 200);
+	assert.equal((await receipt.json()).revisions, 2);
+	assert.equal((await send("migration", source)).status, 409);
+	assert.equal(
+		(await (await send("ownership")).json()).snapshot.activeShares,
+		"20",
+	);
+	assert.equal((await (await send(base)).json()).document.actor_id, "original");
+});
+test("private R2 snapshot imports only the bound company key", async () => {
+	const next = options("four");
+	next.bindings.MODE = "import";
+	next.r2Buckets = ["SNAPSHOTS"];
+	await mf.setOptions(next);
+	const bucket = await mf.getR2Bucket("SNAPSHOTS");
+	const snapshot = {
+		companyId: "four",
+		name: "Test company",
+		currency: "AUD",
+		records: [],
+		shares: [],
+		scenarios: [],
+	};
+	await bucket.put("captable/v1/four.json", JSON.stringify(snapshot));
+	assert.equal((await send("migration", snapshot)).status, 400);
+	assert.equal((await send("migration", { from: "r2" })).status, 200);
 });
