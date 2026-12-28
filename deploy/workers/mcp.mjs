@@ -1,4 +1,5 @@
-const catalog = {
+import { draftAudience, draftActor, validDraftArgs, saveDraft } from "./draft.mjs";
+const readCatalog = {
   workspace_status: [
     "Show company name, currency and planning availability",
     {},
@@ -25,7 +26,21 @@ const catalog = {
     { plan: { type: "object" } },
   ],
 };
-export async function serve(req, body, book, env, evaluate) {
+const draftCatalog = {
+  save_draft_scenario: [
+    "Save a planning draft under draft_ prefix using expected revision CAS; never issues securities or changes ownership",
+    {
+      scenarioId: {type:"string",pattern:"^draft_[A-Za-z0-9_-]{1,94}$"},
+      expectedRevision: {type:"integer",minimum:0,maximum:Number.MAX_SAFE_INTEGER-1},
+      plan: {type:"object"},
+    },
+  ],
+};
+export async function serve(req, body, book, env, evaluate, verifiedDraftActor = null) {
+  const writer = Boolean(verifiedDraftActor);
+  if (writer && !draftActor(draftAudience(env), verifiedDraftActor))
+    return new Response(null,{status:403});
+  const catalog = writer ? draftCatalog : readCatalog;
   if (req.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const origin = req.headers.get("origin");
@@ -73,7 +88,7 @@ export async function serve(req, body, book, env, evaluate) {
             additionalProperties: false,
           },
           annotations: {
-            readOnlyHint: true,
+            readOnlyHint: !writer,
             destructiveHint: false,
             openWorldHint: false,
           },
@@ -95,7 +110,8 @@ export async function serve(req, body, book, env, evaluate) {
       (typeof args.scenarioId !== "string" ||
         !/^[A-Za-z0-9_-]{1,100}$/.test(args.scenarioId))) ||
     (name === "read_scenario_revision" &&
-      (!Number.isSafeInteger(args.revision) || args.revision < 1))
+      (!Number.isSafeInteger(args.revision) || args.revision < 1)) ||
+    (writer && !validDraftArgs(args))
   )
     return reply(undefined, {
       code: -32602,
@@ -106,6 +122,10 @@ export async function serve(req, body, book, env, evaluate) {
       content: [{ type: "text", text: JSON.stringify(value) }],
       isError,
     });
+  if (writer) {
+    const result = await saveDraft(book, env, verifiedDraftActor, args, evaluate);
+    return respond(result, Boolean(result.error));
+  }
   if (name === "workspace_status")
     return respond({
       company: env.COMPANY_NAME,

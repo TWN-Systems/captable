@@ -1,5 +1,6 @@
 import { register } from "./register.mjs";
 import { readScenarioRevision } from "./revision.mjs";
+import { draftAudience, draftActor, exclusiveAudience } from "./draft.mjs";
 import { serve } from "./mcp.mjs";
 import { avatar, client, style } from "./build/ui.js";
 import { DurableObject } from "cloudflare:workers";
@@ -11,7 +12,7 @@ initSync({ module: wasm });
 const valid = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
 const keys = new Map();
-async function principal(req, env) {
+async function principal(req, env, exclusive = false) {
   const issuer = env.ACCESS_ISSUER;
   if (
     !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
@@ -36,6 +37,7 @@ async function principal(req, env) {
     algorithms: ["RS256"],
     requiredClaims: ["email", "sub", "iat", "exp"],
   });
+  if (exclusive && !exclusiveAudience(payload.aud, env.ACCESS_AUD)) return;
   const admins = env.CAPTABLE_ADMINS.toLowerCase()
     .split(",")
     .map((s) => s.trim())
@@ -317,10 +319,21 @@ async function body(req) {
 
 async function handle(req, env) {
   const mcp = new URL(req.url).pathname === "/mcp";
-  const identity = await principal(
+  let identity = await principal(
     req,
     mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
   ).catch(() => null);
+  // Existing reader audience is unchanged; only a distinct, explicitly
+  // enabled exclusive audience and verified immutable subject can write drafts.
+  let draft = null;
+  if (mcp && !identity) {
+    const config = draftAudience(env);
+    if (config) {
+      const candidate = await principal(req, { ...env, ACCESS_AUD: config.aud }, true).catch(() => null);
+      draft = draftActor(config, candidate);
+      if (draft) identity = candidate;
+    }
+  }
   if (!identity) return fail(403, "Forbidden");
   const { actor, email } = identity;
   const url = new URL(req.url);
@@ -328,7 +341,7 @@ async function handle(req, env) {
     env.BOOKS.getByName("captable:v1:" + env.COMPANY_ID, {
       locationHint: "oc",
     });
-  if (mcp) return serve(req, body, book, env, evaluate);
+  if (mcp) return serve(req, body, book, env, evaluate, draft);
   const root = "/api/captable/v1";
   const match = url.pathname.match(
     /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})$/,

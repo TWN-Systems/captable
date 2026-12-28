@@ -9,13 +9,13 @@ const issuer = "https://fixture.cloudflareaccess.com";
 const email = "admin@example.org";
 const host = "cap.example.org";
 const origin = "https://" + host;
-const sign = (aud = "cap", user = email, expiry = "5m") =>
+const sign = (aud = "cap", user = email, expiry = "5m", sub = "admin-1") =>
   new SignJWT({ email: user })
     .setProtectedHeader({ alg: "RS256", kid: "test" })
     .setIssuedAt()
     .setExpirationTime(expiry)
     .setAudience(aud)
-    .setSubject("admin-1")
+    .setSubject(sub)
     .setIssuer(issuer)
     .sign(privateKey);
 const auth = await sign();
@@ -349,4 +349,41 @@ test("clean register validates company, officer and obligation boundaries", asyn
     (await add("ceaseOfficer", { id, resignedAt: "2027-01-01" })).status,
     422,
   );
+});
+
+test("separate default-off draft MCP audience uses the existing company scenario CAS", async () => {
+  const opts = options("draft-test");
+  opts.bindings.MCP_AUD = "cap-mcp";
+  opts.bindings.MCP_DRAFT_AUD = "cap-draft";
+  opts.bindings.MCP_DRAFT_SUBJECTS = "admin-1";
+  await mf.setOptions(opts);
+  const writer = await sign("cap-draft");
+  const reader = await sign("cap-mcp");
+  const rpc = (method, params={}, jwt=writer)=>mf.dispatchFetch(origin+"/mcp",{
+    method:"POST",headers:{"cf-access-jwt-assertion":jwt,"content-type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),
+  });
+  const draft = {scenarioId:"draft_base",expectedRevision:0,plan};
+  const call = (args=draft, jwt=writer)=>rpc("tools/call",{name:"save_draft_scenario",arguments:args},jwt);
+  assert.equal((await call()).status,403);
+  opts.bindings.MCP_DRAFT_ENABLED = "true";
+  await mf.setOptions(opts);
+  for(const jwt of [await sign("cap-draft",email,"5m","other-sub"), await sign("crm-draft"), auth])
+    assert.equal((await call(draft,jwt)).status,403);
+  assert.equal((await (await call(draft,reader)).json()).error.code,-32602);
+  assert.equal((await (await call(draft,await sign(["cap-mcp","cap-draft"]))).json()).error.code,-32602);
+  const list=(await (await rpc("tools/list")).json()).result.tools;
+  assert.deepEqual(list.map(t=>t.name),["save_draft_scenario"]);
+  assert.equal((await (await call({...draft,scenarioId:"base"})).json()).error.code,-32602);
+  const result=(await (await call()).json()).result;
+  assert.equal(result.isError,false);
+  assert.equal(JSON.parse(result.content[0].text).document.actor_id,"admin-1");
+  assert.equal((await (await call()).json()).result.isError,true);
+  assert.equal((await (await send("scenarios/draft_base")).json()).document.revision,1);
+  assert.equal((await send("scenarios/draft_base",null,writer)).status,403);
+  const other=options("draft-other");
+  other.bindings.MCP_AUD="cap-mcp";
+  await mf.setOptions(other);
+  assert.equal((await (await send("scenarios/draft_base")).json()).document,null);
+  assert.equal((await call()).status,403);
 });
