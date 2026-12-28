@@ -6,7 +6,7 @@ The Worker builds the original dashboard layout, navigation, command menu, mobil
 
 Start a new company using an unused COMPANY_ID, MODE live, COMPANY_NAME, COUNTRY and CURRENCY. Do not enable the import route or attach historical snapshots. The clean TWN Group deployment uses AU and AUD. The company register uses the existing validation schemas and records actor subject and timestamp on change. Local register records are distinct from legacy summary imports.
 
-The read-only /mcp endpoint requires a separate GitHub Access OAuth application with its own MCP_AUD and the same restricted administrator list. It offers workspace_status, list_scenarios, read_scenario, preview_scenario, ownership_summary and company_records. The last tool supplies counts and deadline summaries, excluding officer details and identifier values. Browser JWTs and CRM audiences are rejected. Test with a dedicated authorised client and never commit credentials.
+The read-only /mcp endpoint requires a separate GitHub Access OAuth application with its own MCP_AUD and the same restricted administrator list. It offers workspace_status, list_scenarios, read_scenario, read_scenario_revision, preview_scenario, ownership_summary and company_records. The last tool supplies counts and deadline summaries, excluding officer details and identifier values. Browser JWTs and CRM audiences are rejected. Test with a dedicated authorised client and never commit credentials.
 
 ## Reproduce
 
@@ -41,7 +41,7 @@ For an existing IotaDB JSON snapshot in durable RESP row captable:v1:COMPANY_ID,
 
 These are source adapters. Durable Objects hold live state. The exporter selects company metadata, Share projection, record summaries and planning revisions. It excludes bank details, full officer files, tax values, shareholder contact details, documents, options, SAFEs, user accounts and memberships. Do not retire the original store. Confirm the source plan directory, even when no revisions are present. The snapshot size limit is 128 KiB. Oversized inputs require a separate migration. Do not split them across imports.
 
-From an authenticated administrator on the same origin, POST the JSON to /api/captable/v1/migration with application/json. Alternatively bind a private R2 bucket as SNAPSHOTS, put the export at captable/v1/COMPANY_ID.json and POST {"from":"r2"} instead. No arbitrary bucket or key is accepted. GET the same endpoint for the receipt. The transaction checks company IDs, positive quantities, unique certificates, consecutive revisions and exact readback. New revisions use the verified Access subject. History returns the latest 20 while SQLite retains all revisions. On mismatch keep the source primary and preserve both copies.
+From an authenticated administrator on the same origin, POST the JSON to /api/captable/v1/migration with application/json. Alternatively bind a private R2 bucket as SNAPSHOTS, put the export at captable/v1/COMPANY_ID.json and POST {"from":"r2"} instead. No arbitrary bucket or key is accepted. GET the same endpoint for the receipt. The transaction checks company IDs, positive quantities, unique certificates, consecutive revisions and exact readback. New revisions use the verified Access subject. History returns the latest 20 while SQLite retains all revisions. In live mode, authenticated browser administrators can GET /api/captable/v1/scenarios/{id}/revisions/{positive-safe-integer}; the separately authenticated MCP client can call read_scenario_revision with scenarioId and revision. Both read exactly the stored immutable plan and regenerate the model with the current engine (not a historical engine snapshot). Missing revision returns 404 / MCP tool error. No writes, no historical imports, no company selector. On mismatch keep the source primary and preserve both copies.
 
 ## Open Compute
 
@@ -52,3 +52,25 @@ Cloudflare is the current host. For the future Open Compute v4 control API, pack
 The ignored build directory contains upload.bin, content-type.txt and sha256.json. Use the target's authenticated v4 deployment client to PUT the multipart body with that Content-Type to /client/v4/accounts/{account}/workers/scripts/{name}. Omit --initial after the initial SQLite class migration. This packages code and bindings, not stored data or DNS. Keep Cloudflare Access in front of the target and check issuer key retrieval and origin restrictions. Do not assume a local deployment supplies GitHub identity.
 
 Before cutover, verify the specific target's compiled Wasm modules, Durable Object RPC, getByName, SQLite transactionSync, synchronous storage.kv and any R2 binding. In a synthetic company run the same cases as test.mjs, including denied requests, restore, duplicate rejection, two competing saves and restart readback. Compare the module digests and verify authenticated browser preview and reload. Miniflare exercises workerd locally. It does not certify the Open Compute control plane.
+
+## Worker capability inventory (source at PR #5, plus exact revision lookup)
+
+| Capability | Existing browser REST | Dedicated MCP audience |
+|---|---|---|
+| Workspace status / legal company metadata | GET /company | workspace_status (limited) |
+| Forecast preview | POST /preview | preview_scenario (stateless) |
+| Scenario summaries and latest saved revision | GET /scenarios, GET /scenarios/{id} | list_scenarios, read_scenario |
+| Exact stored revision | GET /scenarios/{id}/revisions/{version} | read_scenario_revision |
+| Create/update planning scenario | POST /scenarios/{id}, expectedRevision CAS | Intentionally absent; existing MCP audience is read-only |
+| Ownership projection | POST /ownership/preview (supplied active rows) | ownership_summary (imported summary only, no holders; no source means unavailable) |
+| Company register | GET /register; POST /register with six validated operations | company_records (counts and deadline summaries only) |
+| Records and historical migration receipt | GET /records, GET /migration | No dedicated tool; avoid broad exposure of source records |
+| Snapshot restore / source export | POST /migration only in import mode; offline exporter, explicitly bound R2 optional | No tool; migration is operator-only |
+| Full stakeholder/share certificates, issuance, options, SAFE, notes, settings, access, documents/eSign, fundraise, billing, multi-company switching | Legacy UI/Prisma modules, not mounted on Worker | Unavailable |
+| Generalized artifact write/delete, tenant/grant administration, complete register history, audit export | No qualified Worker CRUD contract | Unavailable |
+
+All routes above are under /api/captable/v1. A browser admin is not the same authority as an MCP reader; separate dedicated audiences must not be combined. Existing company config is one deployment per legal entity, not a multi-company authorizer. DO SQLite is live state; optional R2 snapshot and offline IotaDB/Postgres adapters are not live fallback stores. Clean deployment must leave import unused and data out of Git. A future dedicated planning-draft writer should require a separately verified write-only audience/role and trusted actor mapping, expose only an existing revision-CAS draft path, and explicitly exclude share issuance, ownership changes, grants, records administration, and migration; do not grant the current MCP reader mutation privileges. A user-facing production connection still requires approved Access identity/client and per-company namespace plus signed-in end-to-end verification, not simply a shared CRM key.
+
+### Revision extension verification
+
+`node --test revision.test.mjs` exercises real local in-memory SQLite and the production MCP dispatcher with a synthetic injected forecast callback. Four tests passed under Node 24: exact historical retrieval beyond 20, isolated company stores and mode refusal, invalid/corrupt row rejection, MCP argument validation and errors. The full original Worker adds signed audience cases and real Rust Wasm forecast equivalence to the existing Miniflare suite; those updated tests have not been executed in this environment (no current built Wasm/Miniflare cache). No live calls, record writes or migrations occurred.

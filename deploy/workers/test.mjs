@@ -263,7 +263,7 @@ test("MCP session is audience-bound, read-only and sees the same clean workspace
     "twn-captable",
   );
   const list = (await (await rpc("tools/list")).json()).result.tools;
-  assert.equal(list.length, 6);
+  assert.equal(list.length, 7);
   assert.ok(list.every((tool) => tool.annotations.readOnlyHint));
   const tool = async (name, args = {}) =>
     JSON.parse(
@@ -281,6 +281,31 @@ test("MCP session is audience-bound, read-only and sees the same clean workspace
     1,
   );
   assert.equal((await tool("list_scenarios")).scenarios.length, 1);
+  assert.equal(
+    (await send(base, { plan: { ...plan, label: "Revised" }, expectedRevision: 1 })).status,
+    200,
+  );
+  const exact = await tool("read_scenario_revision", { scenarioId: "base", revision: 1 });
+  assert.equal(exact.document.revision, 1);
+  assert.equal(exact.document.plan.label, "Base");
+  const rest = await send("scenarios/base/revisions/1");
+  assert.equal(rest.status, 200);
+  assert.deepEqual(await rest.json(), exact);
+  assert.equal((await send("scenarios/base/revisions/1", null, token)).status, 403);
+  assert.equal((await send("scenarios/base/revisions/3")).status, 404);
+  assert.equal((await send("scenarios/base/revisions/9007199254740992")).status, 400);
+  assert.equal(
+    (await (await rpc("tools/call", { name:"read_scenario_revision", arguments:{scenarioId:"base",revision:3} })).json()).result.isError,
+    true,
+  );
+  const isolated = options("other-clean");
+  isolated.bindings.MCP_AUD = "cap-mcp";
+  await mf.setOptions(isolated);
+  assert.equal((await send("scenarios/base/revisions/1")).status, 404);
+  assert.equal(
+    (await (await rpc("tools/call", { name:"read_scenario_revision", arguments:{scenarioId:"base",revision:1} })).json()).result.isError,
+    true,
+  );
   assert.equal(
     (await (await rpc("tools/call", { name: "save" })).json()).error.code,
     -32602,

@@ -1,4 +1,5 @@
 import { register } from "./register.mjs";
+import { readScenarioRevision } from "./revision.mjs";
 import { serve } from "./mcp.mjs";
 import { avatar, client, style } from "./build/ui.js";
 import { DurableObject } from "cloudflare:workers";
@@ -205,6 +206,10 @@ export class CompanyBook extends DurableObject {
     });
   }
 
+  revision(id, version) {
+    return readScenarioRevision(this.ctx.storage, this.env, id, version, evaluate);
+  }
+
   list() {
     const scenarios = this.ctx.storage.sql
       .exec(`SELECT r.summary FROM revisions r JOIN
@@ -328,6 +333,9 @@ async function handle(req, env) {
   const match = url.pathname.match(
     /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})$/,
   );
+  const revisionMatch = url.pathname.match(
+    /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})\/revisions\/([1-9][0-9]*)$/,
+  );
   const live = env.MODE === "live";
   const preview = env.MODE === "preview";
   if (req.method === "GET") {
@@ -383,6 +391,13 @@ async function handle(req, env) {
   }
 
   if (req.method === "GET") {
+    if (revisionMatch) {
+      if (!live) return fail(423, "Workspace not live");
+      const version = Number(revisionMatch[2]);
+      if (!Number.isSafeInteger(version)) return fail(400, "Invalid revision");
+      const result = await book().revision(revisionMatch[1], version);
+      return result.error ? fail(result.status, result.error) : reply(result);
+    }
     if (url.pathname === root + "/scenarios") return reply(await book().list());
     if (match) return reply(await book().scenario(match[1], null));
     return fail(404, "Unknown route");

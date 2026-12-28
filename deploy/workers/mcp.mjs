@@ -8,6 +8,13 @@ const catalog = {
     "Read a saved forecast, assumptions and recent revision history",
     { scenarioId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,100}$" } },
   ],
+  read_scenario_revision: [
+    "Read an exact saved scenario revision; forecast is recomputed using the current engine",
+    {
+      scenarioId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,100}$" },
+      revision: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    },
+  ],
   ownership_summary: [
     "Summarise active shares by class without holder details",
     {},
@@ -84,9 +91,11 @@ export async function serve(req, body, book, env, evaluate) {
     Array.isArray(args) ||
     Object.keys(args).length !== Object.keys(catalog[name][1]).length ||
     Object.keys(args).some((k) => !Object.hasOwn(catalog[name][1], k)) ||
-    (name === "read_scenario" &&
+    (["read_scenario", "read_scenario_revision"].includes(name) &&
       (typeof args.scenarioId !== "string" ||
-        !/^[A-Za-z0-9_-]{1,100}$/.test(args.scenarioId)))
+        !/^[A-Za-z0-9_-]{1,100}$/.test(args.scenarioId))) ||
+    (name === "read_scenario_revision" &&
+      (!Number.isSafeInteger(args.revision) || args.revision < 1))
   )
     return reply(undefined, {
       code: -32602,
@@ -114,6 +123,10 @@ export async function serve(req, body, book, env, evaluate) {
   if (name === "list_scenarios") return respond(await book().list());
   if (name === "read_scenario")
     return respond(await book().scenario(args.scenarioId, null));
+  if (name === "read_scenario_revision") {
+    const result = await book().revision(args.scenarioId, args.revision);
+    return respond(result, Boolean(result.error));
+  }
   const source = await book().snapshot();
   if (name === "company_records") {
     const reg = await book().register("read", null);
