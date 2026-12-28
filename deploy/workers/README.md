@@ -1,6 +1,12 @@
 # CapTable planning on Workers
 
-This Worker bundles the original FinanceWorkspace component from the Next.js dashboard. Its query adapter calls Rust/Wasm forecasts and SQLite Durable Objects. Both the overview and funding routes support previews. The company records and ownership routes display imported projections only. The legacy application remains authoritative for the other modules.
+The Worker builds the original dashboard layout, navigation, command menu, mobile drawer, logo, fonts, FinanceWorkspace and RecordsPanel from the repository. It uses an Access identity in place of NextAuth. The isolated SQLite Durable Object holds forecasts and the company register. The original Cap table page is itself a work-in-progress screen. Stakeholder and securities administration, document workflows, billing and multiple companies are not available on this deployment. No user management or email sending is enabled.
+
+## Clean deployment
+
+Start a new company using an unused COMPANY_ID, MODE live, COMPANY_NAME, COUNTRY and CURRENCY. Do not enable the import route or attach historical snapshots. The clean TWN Group deployment uses AU and AUD. The company register uses the existing validation schemas and records actor subject and timestamp on change. Local register records are distinct from legacy summary imports.
+
+The read-only /mcp endpoint requires a separate GitHub Access OAuth application with its own MCP_AUD and the same restricted administrator list. It offers workspace_status, list_scenarios, read_scenario, preview_scenario, ownership_summary and company_records. The last tool supplies counts and deadline summaries, excluding officer details and identifier values. Browser JWTs and CRM audiences are rejected. Test with a dedicated authorised client and never commit credentials.
 
 ## Reproduce
 
@@ -9,7 +15,7 @@ Run from deploy/workers with Node 24, Rust and wasm-bindgen-cli 0.2.131.
     rustup target add wasm32-unknown-unknown
     cargo install --locked wasm-bindgen-cli --version 0.2.131
     npm ci
-    npm install --prefix gui --ignore-scripts
+    npm ci --prefix gui --ignore-scripts
     npm test
     npx wrangler deploy --dry-run -c wrangler.example.jsonc
 
@@ -21,9 +27,9 @@ Use one Worker, Access audience and BOOKS namespace per legal company. In the ig
 
 - MODE preview with COMPANY_ID unassigned allows planning previews, supplies an empty planning view and rejects saves. It does not represent a verified empty source.
 - MODE import allows a single complete snapshot into an empty object. Only deploy after mapping the legal company. Planning saves are locked.
-- MODE live enables revision creation. Use only after independently verifying the imported company, counts, share totals, history and forecast outputs. Disable the import binding. Never reuse an existing company deployment for a different company.
+- MODE live enables revision creation. For a legacy import, first verify the company, counts, share totals, history and forecast outputs. Disable the import binding. Never reuse an existing company deployment for a different company.
 
-## Data migration
+## Optional legacy data migration (unused in the clean deployment)
 
 Keep a full backup of the source and stop legacy edits during the final export. Run export.py inside the source network using read-only PostgreSQL access via the existing libpq service environment. Use an absolute private output path outside the repo. Requires Python 3 and psql.
 

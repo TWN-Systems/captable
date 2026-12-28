@@ -115,8 +115,21 @@ export async function serve(req, body, book, env, evaluate) {
   if (name === "read_scenario")
     return respond(await book().scenario(args.scenarioId, null));
   const source = await book().snapshot();
+  if (name === "company_records") {
+    const reg = await book().register("read", null);
+    return respond({
+      officers: reg.officers.length,
+      identifiers: reg.identifiers.length,
+      obligations: reg.obligations.map(({ title, dueAt, status }) => ({
+        title,
+        dueAt,
+        status,
+      })),
+      imported: source?.records?.length || 0,
+    });
+  }
   if (!source) return respond({ available: false });
-  if (name === "company_records") return respond({ records: source.records });
+
   const classes = new Map();
   for (const row of source.projection.holdings)
     classes.set(

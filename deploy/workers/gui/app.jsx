@@ -1,3 +1,4 @@
+import { RecordsPanel } from "@/components/records/records-actions";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cache, request } from "./bridge.jsx";
@@ -21,7 +22,7 @@ const pages = {
 };
 function Content({ data }) {
   const route = usePathname().split("/").slice(2).join("/");
-  if (route === "records") return <Records />;
+  if (route === "records") return data.live ? <RecordsPanel /> : <Records />;
   if (route === "captable") return <Ownership />;
   if (!route || route === "fundraise/planning")
     return (

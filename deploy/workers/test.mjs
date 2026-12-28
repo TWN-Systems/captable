@@ -286,3 +286,42 @@ test("MCP session is audience-bound, read-only and sees the same clean workspace
     -32602,
   );
 });
+test("clean register validates company, officer and obligation boundaries", async () => {
+  const opts = options("fresh");
+  opts.bindings.COUNTRY = "AU";
+  await mf.setOptions(opts);
+  const add = (op, input) => send("register", { op, input });
+  const officer = {
+    name: "Example",
+    appointedAt: "2026-01-01",
+    role: "director",
+  };
+  assert.equal(
+    (await add("addOfficer", { ...officer, companyId: "another" })).status,
+    422,
+  );
+  const { id } = await (await add("addOfficer", officer)).json();
+  assert.ok(id);
+  assert.equal(
+    (await add("ceaseOfficer", { id, resignedAt: "2025-12-01" })).status,
+    422,
+  );
+  assert.equal(
+    (
+      await add("addObligation", {
+        title: "Check",
+        reference: "Fixture",
+        dueAt: "2027-02-01",
+      })
+    ).status,
+    200,
+  );
+  const overview = await (await send("register")).json();
+  assert.equal(overview.officers.length, 1);
+  assert.equal(overview.obligations[0].status, "open");
+  await mf.setOptions(options("other"));
+  assert.equal(
+    (await add("ceaseOfficer", { id, resignedAt: "2027-01-01" })).status,
+    422,
+  );
+});

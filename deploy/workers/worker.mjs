@@ -1,3 +1,4 @@
+import { register } from "./register.mjs";
 import { serve } from "./mcp.mjs";
 import { avatar, client, style } from "./build/ui.js";
 import { DurableObject } from "cloudflare:workers";
@@ -100,6 +101,9 @@ export class CompanyBook extends DurableObject {
       PRIMARY KEY(scenario, version))`);
   }
 
+  register(actor, command) {
+    return register(this.ctx.storage, this.env, actor, command);
+  }
   snapshot() {
     return this.ctx.storage.kv.get("source") ?? null;
   }
@@ -364,6 +368,8 @@ async function handle(req, env) {
           ? null
           : ((await book().snapshot())?.projection ?? null),
       });
+    if (live && url.pathname === root + "/register")
+      return reply(await book().register(actor, null));
     if (url.pathname === root + "/records")
       return reply({
         records: preview ? null : ((await book().snapshot())?.records ?? null),
@@ -387,6 +393,17 @@ async function handle(req, env) {
     req.headers.get("content-type")?.split(";")[0] !== "application/json"
   )
     return fail(403, "Forbidden");
+  if (live && url.pathname === root + "/register") {
+    let action;
+    try {
+      action = await body(req);
+    } catch {
+      return fail(400, "Invalid action");
+    }
+    if (!action?.op) return fail(400, "Missing action");
+    const result = await book().register(actor, action);
+    return result.error ? fail(422, result.error) : reply(result);
+  }
   if (url.pathname === root + "/migration" && env.MODE === "import") {
     let source;
     try {
