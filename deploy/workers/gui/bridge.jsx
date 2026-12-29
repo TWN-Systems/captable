@@ -4,7 +4,9 @@ export const cache = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });
 export async function request(path, data) {
-  const response = await fetch("/api/captable/v1/" + path, {
+  const current=location.pathname.match(/^\/company\/([0-9a-f-]{36})(?:\/|$)/)?.[1];
+  const prefix=current&&path!=="companies"?"company/"+current+"/":"";
+  const response = await fetch("/api/captable/v1/" + prefix + path, {
     redirect: "error",
     cache: "no-store",
     ...(data

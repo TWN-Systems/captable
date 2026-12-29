@@ -1,3 +1,6 @@
+import { directory } from "./companies.mjs";
+import { serveDocuments } from "./documents.mjs";
+import { workspace, auditFile } from "./workspace.mjs";
 import { register } from "./register.mjs";
 import { readScenarioRevision } from "./revision.mjs";
 import { draftAudience, draftActor, exclusiveAudience } from "./draft.mjs";
@@ -104,8 +107,20 @@ export class CompanyBook extends DurableObject {
       PRIMARY KEY(scenario, version))`);
   }
 
+  directory(actor, command) { return directory(this.ctx.storage,actor,command); }
+  configureCompany(meta) {
+    const config={COMPANY_ID:meta.id,COMPANY_NAME:meta.name,COUNTRY:meta.country,CURRENCY:meta.currency,MODE:"live"};
+    const store=this.ctx.storage;
+    return store.transactionSync(()=>{
+      const prior=store.kv.get("company_config");
+      if(prior&&JSON.stringify(prior)!==JSON.stringify(config))throw Error("Company configuration mismatch");
+      if(!prior)store.kv.put("company_config",config);
+      return true;
+    });
+  }
+  companyEnv(){return {...this.env,...(this.ctx.storage.kv.get("company_config")||{})};}
   register(actor, command) {
-    return register(this.ctx.storage, this.env, actor, command);
+    return register(this.ctx.storage, this.companyEnv(), actor, command);
   }
   snapshot() {
     return this.ctx.storage.kv.get("source") ?? null;
@@ -208,8 +223,18 @@ export class CompanyBook extends DurableObject {
     });
   }
 
+  fileAudit(actor,room,file) { return auditFile(this.ctx.storage,actor,room,file); }
+  workspace(actor, kind, command) {
+    const result=workspace(this.ctx.storage,this.companyEnv(),actor,kind,command);
+    if(kind==="reports"&&!command&&!result.error){
+      const snapshot=this.snapshot();
+      result.ownershipSnapshot=snapshot?{available:true,projection:snapshot.projection,receipt:snapshot.receipt,scope:"imported source only"}:{available:false};
+    }
+    return result;
+  }
+
   revision(id, version) {
-    return readScenarioRevision(this.ctx.storage, this.env, id, version, evaluate);
+    return readScenarioRevision(this.ctx.storage, this.companyEnv(), id, version, evaluate);
   }
 
   list() {
@@ -269,7 +294,7 @@ export class CompanyBook extends DurableObject {
         document = JSON.parse(latest.document);
         model = JSON.parse(
           evaluate(
-            this.env.COMPANY_ID,
+            this.companyEnv().COMPANY_ID,
             "forecast",
             JSON.stringify(document.plan),
           ),
@@ -341,15 +366,42 @@ async function handle(req, env) {
   if (!identity) return fail(403, "Forbidden");
   const { actor, email } = identity;
   const url = new URL(req.url);
+  const directoryBook=()=>env.BOOKS.getByName("captable:companies:v1:"+env.COMPANY_ID);
+  const companiesRoute=url.pathname==="/api/captable/v1/companies";
+  const companyApi=url.pathname.match(/^\/api\/captable\/v1\/company\/([0-9a-f-]{36})(\/.*)$/);
+  if(companiesRoute){
+    if(env.MODE!=="live")return fail(423,"Workspace not live");
+    if(req.method==="GET")return reply({...await directoryBook().directory(actor,null),base:{name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY},creationEnabled:env.ALLOW_COMPANY_CREATION==="true"});
+    if(req.method!=="POST")return fail(405,"Method not allowed");
+    if(env.ALLOW_COMPANY_CREATION!=="true")return fail(403,"Company creation is not enabled");
+    if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+    let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+    if(input?.op!=="create")return fail(400,"Invalid company command");
+    const meta=await directoryBook().directory(actor,input);
+    if(!meta||meta.error)return fail(meta?.status||422,meta?.error||"Invalid company request");
+    await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
+    return reply({company:meta},201);
+  }
+  if(companyApi){
+    if(env.MODE!=="live")return fail(404,"Company not found");
+    const meta=await directoryBook().directory(actor,{op:"get",id:companyApi[1]});
+    if(!meta)return fail(404,"Company not found");
+    await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
+    env={...env,COMPANY_ID:meta.id,COMPANY_NAME:meta.name,CURRENCY:meta.currency,COUNTRY:meta.country,MODE:"live",MEMBER_ROLE:meta.role};
+    url.pathname="/api/captable/v1"+companyApi[2];
+  }
   const book = () =>
     env.BOOKS.getByName("captable:v1:" + env.COMPANY_ID, {
       locationHint: "oc",
     });
   if (mcp) return serve(req, body, book, env, evaluate, draft);
+  const documentMatch=url.pathname.match(/^\/api\/captable\/v1\/workspace\/data-rooms\/([0-9a-f-]{36})\/files(?:\/([0-9a-f-]{36}))?$/);
+  if(documentMatch) return serveDocuments(req,env,actor,book,documentMatch);
   const root = "/api/captable/v1";
   const match = url.pathname.match(
     /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})$/,
   );
+  const workspaceMatch = url.pathname.match(/^\/api\/captable\/v1\/workspace\/([a-z-]{1,40})$/);
   const revisionMatch = url.pathname.match(
     /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})\/revisions\/([1-9][0-9]*)$/,
   );
@@ -379,6 +431,10 @@ async function handle(req, env) {
       );
     if (url.pathname === "/app.js") return asset(client, "text/javascript");
     if (url.pathname === "/style.css") return asset(style, "text/css");
+    if (workspaceMatch) {
+      const result=await book().workspace(actor,workspaceMatch[1],null);
+      return result.error ? fail(result.status,result.error) : reply(result);
+    }
     if (url.pathname === root + "/company")
       return reply({
         live,
@@ -386,6 +442,11 @@ async function handle(req, env) {
         name: env.COMPANY_NAME,
         currency: env.CURRENCY,
         country: env.COUNTRY,
+        identityAuthority: companyApi?"Cloudflare Access + company membership":"Cloudflare Access",
+        memberRole:companyApi?env.MEMBER_ROLE:"administrator",
+        billingConfigured: false,
+        teamManagementConfigured: false,
+        documentStorageConfigured: Boolean(env.DOCUMENTS),
       });
     if (url.pathname === root + "/ownership")
       return reply({
@@ -425,6 +486,13 @@ async function handle(req, env) {
     req.headers.get("content-type")?.split(";")[0] !== "application/json"
   )
     return fail(403, "Forbidden");
+  if (workspaceMatch) {
+    if(!live) return fail(423,"Workspace not live");
+    let input;
+    try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+    const result=await book().workspace(actor,workspaceMatch[1],input);
+    return result.error?fail(result.status,result.error):reply(result);
+  }
   if (live && url.pathname === root + "/register") {
     let action;
     try {
@@ -436,7 +504,7 @@ async function handle(req, env) {
     const result = await book().register(actor, action);
     return result.error ? fail(422, result.error) : reply(result);
   }
-  if (url.pathname === root + "/migration" && env.MODE === "import") {
+  if (url.pathname === root + "/migration" && env.MODE === "import" && !companyApi) {
     let source;
     try {
       source = await body(req);

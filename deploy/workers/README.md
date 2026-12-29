@@ -111,3 +111,42 @@ Use the company's exact protected HTTPS URL plus `/mcp`. Cloudflare Access must 
 A correct unauthenticated MCP POST returns 401 with an RFC 9728 `WWW-Authenticate` resource metadata URL. Fetch that metadata and its authorization server metadata; verify the server has PKCE S256 and the intended registration mechanism. This checks discovery only, not successful OAuth login. Complete the user authorization in the selected client, then check initialize, list tools, and call `workspace_status` before claiming the client works. Do not paste access tokens or company records into Git, shell history or issues.
 
 The test suite now uses the pinned official MCP SDK's Streamable HTTP client against the bundled Worker, verifies Access-compatible RS256 JWTs, tests separate read and optional draft writer audiences, performs forecast preview and revision-CAS write with synthetic inputs, and reads back the exact immutable revision after restarting the Workerd sandbox against the same SQLite Durable Object persistence directory. This is a local client+Worker test, not a hosted OAuth login or a production ownership change.
+
+## Connected company workspace dashboard
+
+The Worker now mounts the actual dashboard routes for stakeholders, share classes, equity plans, share and option preparation, transactions, SAFEs, convertible notes, investments, data rooms, e-sign preparation, updates, reports, audits, internal work, team/company/notifications/billing/profile settings and Australian employee equity. The former generic disabled/placeholder routes have been replaced by company-scoped record views. Planning/evidence records are **not** issuance, ownership, contract execution, legal filing or reconciled cash. The imported ownership projection remains separate, and reports distinguish draft counts from source snapshot availability and reconciliation.
+
+The JSON API is `GET/POST /api/captable/v1/workspace/{kind}`. GET returns records and the server-side field schema. POST accepts exactly:
+
+- `{"op":"create","fields":{...}}`
+- `{"op":"update","id":"...","expectedRevision":1,"fields":{...}}`
+- `{"op":"archive","id":"...","expectedRevision":1}`
+
+The server validates types, permitted fields and references to records in the selected company. Stale revisions refuse; archive preserves audit history and refuses referenced records. Reports and audits are GET-only. Profile and notification preferences are scoped to the verified subject. Updates and e-sign requests are saved as drafts, not sent; real external signature delivery, invitations/role grants, provider billing subscription/checkout and securities execution require further integrations. Team settings expose the actual current member's role; do not treat them as a new Access-policy authority.
+
+Private room metadata is functional without an R2 binding. To enable actual private document upload/download, provision a dedicated private R2 bucket and add a `DOCUMENTS` binding in the ignored real deployment config:
+
+    "r2_buckets": [{"binding":"DOCUMENTS","bucket_name":"<private-bucket>"}]
+
+Do not enable r2.dev or a public custom domain. `GET/POST /api/captable/v1/workspace/data-rooms/{room-id}/files`, `GET .../files/{file-id}` use the authenticated company and existing room, a server-generated file ID, bounded upload, SHA-256, readback and an appended audit event. Upload POST is same-origin application/octet-stream with URI-encoded X-File-Name. Private file downloads force attachment. Retention/deletion/archive for rooms with attached storage must be designed separately; room archive is refused while the bucket is bound.
+
+### True additional company workspaces
+
+Enable `ALLOW_COMPANY_CREATION=true` only in reviewed deployments whose administrators may create separate legal-company workspaces. The example defaults false. `GET /api/captable/v1/companies` returns the legacy company and the authenticated subject's additional memberships; POST accepts exactly op=create, name, country, currency (AUD or USD, matching the Rust finance engine). The directory transaction generates the UUID and creates one explicit owner membership keyed by the verified Access subject. No caller can select a company ID or another owner. The separate book is initialized with immutable identity, country and currency. All secondary API calls under `/api/captable/v1/company/{uuid}/{existing-path}` check exact membership first; unauthorized IDs return 404. The browser selector performs full navigation to a selected company path, so each page resets its query cache. The existing legacy route and book identity are unchanged. Current MCP remains bound to the legacy company and refuses secondary-browser paths. No invitations or implicit additional-company grants are made.
+
+### Compatibility and rollout
+
+The existing class and v1 SQLite migration are unchanged. Existing `revisions`, `company_register` and snapshot KV key `source` are preserved exactly. New `workspace_records`, `workspace_audit`, index, directory tables and immutable new-company KV metadata are additive; existing books are not reset. Preserve the deployed BOOKS namespace, COMPANY_ID, Access issuer/audiences, administrator settings and exact private custom domain. Do not create a replacement namespace to deploy this upgrade. Keep draft MCP authority default-off unless separately reviewed. Create/attach private DOCUMENTS only if authorized; omitted binding truthfully disables document file operations. Do not auto-import any data.
+
+Build and qualify from a clean checkout with pinned Cargo and npm locks:
+
+    npm ci
+    npm ci --prefix gui --ignore-scripts
+    npm test
+    npx playwright install chromium
+    npm run test:browser
+    npx wrangler deploy --dry-run -c wrangler.jsonc
+
+`CHROMIUM_EXECUTABLE=/path/to/chromium` may select an existing Chromium. The browser tests use synthetic signed JWT and Workerd requests, never a production session. The real provider configuration change requires explicit approval. Preserve the previous Worker version and current bindings, upload a version without dispatching production traffic, verify module hashes/config and private test namespace, then deploy only after sign-off. Roll back by selecting the previous known Worker version and retaining the same DO and R2 state; additive tables remain inaccessible to the old code but should not be deleted. Freeze edits during rollback/cutover to prevent divergent writes. A version rollback does not reverse business data; use independent back-up/recovery procedures rather than deleting storage. Additional company records created after the newer version are not exposed by the older route, so retain them and re-enable a compatible version before further edits.
+
+No actual production ownership, issuer, employee record, contract, payment, tenant, credential or file was changed in this qualification.

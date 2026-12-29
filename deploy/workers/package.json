@@ -4,7 +4,8 @@
 	"type": "module",
 	"scripts": {
 		"build": "sh build.sh",
-		"test": "cargo test --locked && npm run build && node --test test.mjs revision.test.mjs draft.test.mjs provenance.test.mjs"
+		"test": "cargo test --locked && npm run build && node --test test.mjs revision.test.mjs draft.test.mjs provenance.test.mjs",
+		"test:browser": "node --test browser.test.mjs"
 	},
 	"dependencies": {
 		"jose": "6.3.1"
@@ -13,6 +14,7 @@
 		"@modelcontextprotocol/sdk": "1.32.3",
 		"esbuild": "0.28.2",
 		"miniflare": "4.20260730.0",
+		"playwright": "1.62.1",
 		"wrangler": "4.177.0"
 	}
 }

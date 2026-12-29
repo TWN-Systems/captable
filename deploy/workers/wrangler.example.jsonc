@@ -7,7 +7,7 @@
   "compatibility_date":"2026-08-01",
   "workers_dev":false,
   "preview_urls":false,
-  "vars":{"ACCESS_ISSUER":"","ACCESS_AUD":"","CAPTABLE_HOST":"","CAPTABLE_ADMINS":"","COMPANY_ID":"","MODE":"preview","COMPANY_NAME":"","CURRENCY":"AUD","COUNTRY":"AU","MCP_AUD":"","MCP_DRAFT_ENABLED":"false","MCP_DRAFT_AUD":"","MCP_DRAFT_SUBJECTS":""},
+  "vars":{"ACCESS_ISSUER":"","ACCESS_AUD":"","CAPTABLE_HOST":"","CAPTABLE_ADMINS":"","COMPANY_ID":"","MODE":"preview","COMPANY_NAME":"","CURRENCY":"AUD","COUNTRY":"AU","MCP_AUD":"","MCP_DRAFT_ENABLED":"false","MCP_DRAFT_AUD":"","MCP_DRAFT_SUBJECTS":"","ALLOW_COMPANY_CREATION":"false"},
   "durable_objects":{"bindings":[{"name":"BOOKS","class_name":"CompanyBook"}]},
   "migrations":[{"tag":"v1","new_sqlite_classes":["CompanyBook"]}]
 }

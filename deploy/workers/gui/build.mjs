@@ -33,6 +33,7 @@ const ui = await build({
     {
       name: "dashboard-layout",
       setup(b) {
+        b.onResolve({ filter: /^\.\/company-switcher$/ }, (args) => args.importer.includes("/dashboard/sidebar/") ? ({path:resolve("company-switcher.jsx")}):null);
         b.onResolve({ filter: /^dashboard-layout$/ }, () => ({
           path: "layout",
           namespace: "dashboard",

@@ -1,3 +1,4 @@
+import { Module, ReportPage, AuditPage, SettingsPage, NewCompany } from "./workspace.jsx";
 import { RecordsPanel } from "@/components/records/records-actions";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -6,47 +7,31 @@ import { FinanceWorkspace } from "@/components/dashboard/finance-workspace";
 import { Dashboard } from "dashboard-layout";
 import { Identity, usePathname } from "./platform.jsx";
 import { useState, useEffect } from "react";
-import AuEsop from "@pages/(legal)/au-esop/page";
+import AuEsop from "./au-esop.jsx";
 import CapTable from "@pages/captable/page";
-import Reports from "@pages/reports/page";
-import Transactions from "@pages/securities/transactions/page";
-import Investments from "@pages/fundraise/investments/page";
-import Convertibles from "@pages/fundraise/convertible-notes/page";
 import EmptyState from "@/components/common/empty-state";
-const pages = {
-  "au-esop": AuEsop,
-  reports: Reports,
-  "securities/transactions": Transactions,
-  "fundraise/investments": Investments,
-  "fundraise/convertible-notes": Convertibles,
+const modules = {
+  stakeholders:"stakeholders", "share-classes":"share-classes", "equity-plans":"equity-plans",
+  "securities/shares":"shares", "securities/options":"options", "securities/transactions":"transactions",
+  "fundraise/safes":"safes", "fundraise/convertible-notes":"convertible-notes", "fundraise/investments":"investments",
+  "documents/data-rooms":"data-rooms", "documents/esign":"esign", updates:"updates", internal:"internal",
+  "settings/notifications":"notifications", "settings/profile":"profile", new:"company-requests"
 };
 function Content({ data }) {
-  const route = usePathname().split("/").slice(2).join("/");
+  const segments=usePathname().split("/").slice(2);
+  const route = (/^[0-9a-f-]{36}$/.test(segments[0])?segments.slice(1):segments).join("/");
   if (route === "records") return data.live ? <RecordsPanel /> : <Records />;
   if (route === "captable") return <Ownership />;
   if (!route || route === "fundraise/planning")
-    return (
-      <FinanceWorkspace
-        companyName={data.name}
-        currency={data.currency}
-        publicId="company"
-        title={route ? "Funding & valuation" : "Business overview"}
-      />
-    );
-  const Page = Object.hasOwn(pages, route) ? pages[route] : null;
-  if (Page)
-    return (
-      <fieldset disabled>
-        <Page />
-      </fieldset>
-    );
+    return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
+  if (route === "au-esop") return <AuEsop />;
+  if (route === "new") return <NewCompany/>;
+  if (route === "reports") return <ReportPage company={data}/>;
+  if (route === "audits") return <AuditPage/>;
+  if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;
+  if (Object.hasOwn(modules,route)) return <Module key={route} kind={modules[route]} company={data}/>;
   const label = route.split("/").pop().replaceAll("-", " ");
-  return (
-    <EmptyState
-      title={label.charAt(0).toUpperCase() + label.slice(1)}
-      subtitle="This module is not connected to the Worker yet."
-    />
-  );
+  return <EmptyState title={label.charAt(0).toUpperCase()+label.slice(1)} subtitle="This module is not connected to the Worker yet." />;
 }
 function Notice() {
   const [show, set] = useState(false);
@@ -67,19 +52,23 @@ function Workspace() {
     queryKey: ["company"],
     queryFn: () => request("company"),
   });
+  const directory = useQuery({queryKey:["companies"],queryFn:()=>request("companies")});
   if (error)
     return (
       <p role="alert">Unable to load workspace. Sign in again and refresh.</p>
     );
   if (!data) return <p>Loading workspace…</p>;
+  const workspaceId=usePathname().match(/^\/company\/([0-9a-f-]{36})(?:\/|$)/)?.[1];
+  const publicId=workspaceId?"company/"+workspaceId:"company";
   const company = {
-    publicId: "company",
+    publicId,
     name: data.name,
     country: data.country,
   };
+  const listed=directory.data?[{company:{publicId:"company",name:directory.data.base.name,country:directory.data.base.country}},...directory.data.companies.map(c=>({company:{publicId:"company/"+c.id,name:c.name,country:c.country}}))]:[{company}];
   return (
     <Identity.Provider value={{ name: data.email, email: data.email }}>
-      <Dashboard companies={[{ company }]} publicId="company">
+      <Dashboard companies={listed} publicId={publicId}>
         <Notice />
         {!data.live && (
           <p role="status" className="mb-4">
