@@ -12,7 +12,7 @@ initSync({ module: wasm });
 const valid = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
 const keys = new Map();
-async function principal(req, env, exclusive = false) {
+async function principal(req, env) {
   const issuer = env.ACCESS_ISSUER;
   if (
     !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
@@ -37,7 +37,7 @@ async function principal(req, env, exclusive = false) {
     algorithms: ["RS256"],
     requiredClaims: ["email", "sub", "iat", "exp"],
   });
-  if (exclusive && !exclusiveAudience(payload.aud, env.ACCESS_AUD)) return;
+  if (!exclusiveAudience(payload.aud, env.ACCESS_AUD)) return;
   const admins = env.CAPTABLE_ADMINS.toLowerCase()
     .split(",")
     .map((s) => s.trim())
@@ -319,6 +319,10 @@ async function body(req) {
 
 async function handle(req, env) {
   const mcp = new URL(req.url).pathname === "/mcp";
+  // A misconfigured shared audience would let a browser or MCP caller
+  // cross the financial operation boundary. Fail closed before opening a book.
+  if (mcp && (!env.MCP_AUD || !env.ACCESS_AUD || env.MCP_AUD === env.ACCESS_AUD))
+    return fail(403, "Forbidden");
   let identity = await principal(
     req,
     mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
@@ -329,7 +333,7 @@ async function handle(req, env) {
   if (mcp && !identity) {
     const config = draftAudience(env);
     if (config) {
-      const candidate = await principal(req, { ...env, ACCESS_AUD: config.aud }, true).catch(() => null);
+      const candidate = await principal(req, { ...env, ACCESS_AUD: config.aud }).catch(() => null);
       draft = draftActor(config, candidate);
       if (draft) identity = candidate;
     }

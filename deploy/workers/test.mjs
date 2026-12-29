@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Miniflare } from "miniflare";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { generateKeyPair, SignJWT, exportJWK } from "jose";
 
 const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -371,7 +376,7 @@ test("separate default-off draft MCP audience uses the existing company scenario
   for(const jwt of [await sign("cap-draft",email,"5m","other-sub"), await sign("crm-draft"), auth])
     assert.equal((await call(draft,jwt)).status,403);
   assert.equal((await (await call(draft,reader)).json()).error.code,-32602);
-  assert.equal((await (await call(draft,await sign(["cap-mcp","cap-draft"]))).json()).error.code,-32602);
+  assert.equal((await call(draft,await sign(["cap-mcp","cap-draft"]))).status,403);
   const list=(await (await rpc("tools/list")).json()).result.tools;
   assert.deepEqual(list.map(t=>t.name),["save_draft_scenario"]);
   assert.equal((await (await call({...draft,scenarioId:"base"})).json()).error.code,-32602);
@@ -417,4 +422,75 @@ test("evidenced monthly cash preview uses exact Rust totals, never saves", async
   assert.equal((await send("preview/provenance",{...input,evidence:{...evidence,company_id:"other"}})).status,422);
   assert.equal((await send("preview/provenance",{...input,evidence:{...evidence,lines:evidence.lines.slice(1)}})).status,422);
   assert.equal((await (await send("scenarios")).json()).scenarios.length,0);
+});
+
+test("MCP reader and browser fail closed on combined or shared audiences", async () => {
+  const next = options("distinct-audience");
+  next.bindings.MCP_AUD = "cap-mcp";
+  await mf.setOptions(next);
+  const request = (jwt) => mf.dispatchFetch(origin + "/mcp", {
+    method: "POST", headers: {"cf-access-jwt-assertion":jwt,"content-type":"application/json"},
+    body: JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"}),
+  });
+  const combined = await sign(["cap", "cap-mcp"]);
+  assert.equal((await request(combined)).status, 403);
+  assert.equal((await send("company", null, combined)).status, 403);
+  assert.equal((await request(await sign("cap-mcp"))).status, 200);
+  next.bindings.MCP_AUD = next.bindings.ACCESS_AUD;
+  await mf.setOptions(next);
+  assert.equal((await request(auth)).status, 403);
+  assert.equal((await send("company", null, auth)).status, 200);
+});
+
+// Actual MCP SDK transport against the bundled Worker, not a direct handler
+// invocation. Sign assertions exactly as the ingress Access layer would;
+// no provider login/registration or real company data occurs in this suite.
+test("MCP SDK connects, invokes tools and reads real SQLite revisions across restart", async () => {
+  const path = await mkdtemp(join(tmpdir(), "captable-sdk-"));
+  const opts = options("sdk-sandbox");
+  opts.bindings.MCP_AUD = "cap-mcp";
+  opts.bindings.MCP_DRAFT_ENABLED = "true";
+  opts.bindings.MCP_DRAFT_AUD = "cap-draft";
+  opts.bindings.MCP_DRAFT_SUBJECTS = "admin-1";
+  opts.durableObjectsPersist = path;
+  let sandbox = new Miniflare(opts);
+  const clients = [];
+  const connect = async (jwt) => {
+    const client = new Client({name:"captable-qualification",version:"1.0.0"});
+    clients.push(client);
+    const transport = new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
+      requestInit: {headers: {"cf-access-jwt-assertion":jwt}},
+      fetch: (url, init) => sandbox.dispatchFetch(url, init),
+    });
+    await client.connect(transport);
+    return client;
+  };
+  const readToken = await sign("cap-mcp");
+  const writerToken = await sign("cap-draft");
+  const parse = (result) => JSON.parse(result.content[0].text);
+  try {
+    const reader = await connect(readToken);
+    assert.equal(reader.getServerVersion().name, "twn-captable");
+    assert.equal((await reader.listTools()).tools.length, 8);
+    assert.equal(parse(await reader.callTool({name:"workspace_status"})).company, "Test company");
+    assert.equal(parse(await reader.callTool({name:"preview_scenario",arguments:{plan}})).post_money, "5000000.00");
+    assert.deepEqual(parse(await reader.callTool({name:"list_scenarios"})).scenarios, []);
+    const writer = await connect(writerToken);
+    assert.deepEqual((await writer.listTools()).tools.map(t=>t.name), ["save_draft_scenario"]);
+    const draft = {scenarioId:"draft_sdk",expectedRevision:0,plan};
+    assert.equal(parse(await writer.callTool({name:"save_draft_scenario",arguments:draft})).document.revision,1);
+    assert.equal((await writer.callTool({name:"save_draft_scenario",arguments:draft})).isError,true);
+    for (const client of clients.splice(0)) await client.close();
+    await sandbox.dispose();
+    sandbox = new Miniflare(opts);
+    const reopened = await connect(readToken);
+    const exact = parse(await reopened.callTool({name:"read_scenario_revision",arguments:{scenarioId:"draft_sdk",revision:1}}));
+    assert.equal(exact.document.revision,1);
+    assert.deepEqual(exact.document.plan.months, plan.months.map(month => ({...month, other_funding:"0"})));
+    assert.equal(exact.document.actor_id,"admin-1");
+  } finally {
+    for (const client of clients) await client.close();
+    await sandbox.dispose();
+    await rm(path,{recursive:true,force:true});
+  }
 });
