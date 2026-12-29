@@ -1,3 +1,13 @@
+import {fundraisingRegister} from "./fundraising-register.mjs";
+import {companyUpdates,serveCompanyUpdates} from "./company-updates.mjs";
+import { teamRole,teamIdentity,teamOperation,canAccessRoute,serveTeamAccept,serveTeamRoute,isTeamRoute } from "./team.mjs";
+import {notifications} from "./notifications.mjs";
+import {signingRecords,serveSigning,documentIndexRecords,serveDocumentIndex} from "./esign.mjs";
+import {billingStore,billingConfigured,serveBilling,serveBillingWebhook,serveBankAccounts,receivingConfigured} from "./billing.mjs";
+import {profileSettings,serveProfileSettings} from "./company-profile.mjs";
+import {workspaceMcpModes,workspaceMcpConfig,workspaceMcpGrant,workspaceMcpAllowed,workspaceMcpDraft,serveWorkspaceMcp} from "./mcp-workspace.mjs";
+import { readInternalData } from "./internal-data.mjs";
+import { securitiesLedger } from "./securities-ledger.mjs";
 import { directory,validCompanyConfig } from "./companies.mjs";
 import { serveDocuments } from "./documents.mjs";
 import { workspace, documentRecords } from "./workspace.mjs";
@@ -15,7 +25,7 @@ initSync({ module: wasm });
 const valid = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
 const keys = new Map();
-async function principal(req, env) {
+async function principal(req, env, allowMember=false) {
   const issuer = env.ACCESS_ISSUER;
   if (
     !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
@@ -46,11 +56,11 @@ async function principal(req, env) {
     .map((s) => s.trim())
     .filter(Boolean);
   if (
-    typeof payload.email === "string" &&
-    admins.includes(payload.email.toLowerCase()) &&
+    typeof payload.email === "string" && payload.email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) &&
+    (allowMember||admins.includes(payload.email.toLowerCase())) &&
     valid(payload.sub)
   )
-    return { actor: payload.sub, email: payload.email };
+    return {actor:payload.sub,email:payload.email,admin:admins.includes(payload.email.toLowerCase()),issuer};
 }
 
 function reply(data, status = 200) {
@@ -107,7 +117,21 @@ export class CompanyBook extends DurableObject {
       PRIMARY KEY(scenario, version))`);
   }
 
+  fundraisingRegister(actor,command=null){return fundraisingRegister(this.ctx.storage,this.companyEnv(),actor,command);}
   directory(actor, command) { return directory(this.ctx.storage,actor,command); }
+  team(base,company,identity,command,admins){return teamOperation(this.ctx.storage,base,company,identity,command,admins);}
+  updates(actor,role,grantId,id,command,approved){return companyUpdates(this.ctx.storage,actor,role,grantId,id,command,approved);}
+  teamRole(base,company,identity){return teamRole(this.ctx.storage,base,company,identity);}
+  teamIdentity(base,company,identity){return teamIdentity(this.ctx.storage,base,company,identity);}
+  notifications(actor,role,command,grantId){return notifications(this.ctx.storage,actor,role,command,grantId);}
+  signing(identity,command){return signingRecords(this.ctx.storage,this.companyEnv().COMPANY_ID,identity,command);}
+  documentIndex(command){return documentIndexRecords(this.ctx.storage,command);}
+  billing(command){return billingStore(this.ctx.storage,command);}
+  profile(actor,kind,command){return profileSettings(this.ctx.storage,this.companyEnv(),actor,kind,command);}
+  workspaceMcpGrant(actor,command=null){return workspaceMcpGrant(this.ctx.storage,this.companyEnv(),actor,command);}
+  workspaceMcpAllowed(actor,mode){return workspaceMcpAllowed(this.ctx.storage,this.companyEnv(),actor,mode);}
+  workspaceMcpDraft(actor,args){return workspaceMcpDraft(this.ctx.storage,this.companyEnv(),actor,args);}
+
   configureCompany(meta) {
     if(!validCompanyConfig(meta))throw Error("Invalid company configuration");
     const config={COMPANY_ID:meta.id,COMPANY_NAME:meta.name,COUNTRY:meta.country,CURRENCY:meta.currency,MODE:"live"};
@@ -224,6 +248,7 @@ export class CompanyBook extends DurableObject {
     });
   }
 
+  securitiesRegister(actor,command=null){return securitiesLedger(this.ctx.storage,this.companyEnv(),actor,command,this.snapshot());}
   documentRecords(actor,room,command) { return documentRecords(this.ctx.storage,actor,room,command); }
   workspace(actor, kind, command) {
     const result=workspace(this.ctx.storage,this.companyEnv(),actor,kind,command);
@@ -344,14 +369,38 @@ async function body(req) {
 }
 
 async function handle(req, env) {
-  const mcp = new URL(req.url).pathname === "/mcp";
+  const path=new URL(req.url).pathname;
+  const base=env.COMPANY_ID;
+  const billingBook=()=>env.BOOKS.getByName("captable:billing:v1:"+base);
+  // Exact webhook path, cryptographic provider authentication inside the handler.
+  // No Access/route exception or provider binding is enabled by this source.
+  if(path==="/api/captable/v1/billing/webhook")return serveBillingWebhook(req,env,billingBook);
+  const scopedMode=Object.hasOwn(workspaceMcpModes,path)?workspaceMcpModes[path]:null;
+  if(scopedMode){
+    const config=workspaceMcpConfig(env);
+    if(!config?.[scopedMode])return fail(403,"Scoped Access capability is not configured");
+    const identity=await principal(req,{...env,ACCESS_AUD:config[scopedMode]}).catch(()=>null);
+    if(!identity?.admin)return fail(403,"Forbidden");
+    const resolve=async(id,actor)=>{
+      if(actor!==identity.actor)return null;
+      if(id===base){const book=env.BOOKS.getByName("captable:v1:"+id,{locationHint:"oc"});return {book,env,readSecuritiesRegister:actor=>book.securitiesRegister(actor,null)};}
+      const directory=env.BOOKS.getByName("captable:companies:v1:"+base);
+      const meta=await directory.directory(actor,{op:"get",id});
+      if(!meta||meta.role!=="owner"||await directory.teamRole(base,id,identity)!=="owner")return null;
+      const book=env.BOOKS.getByName("captable:v1:"+meta.id,{locationHint:"oc"});
+      await book.configureCompany(meta);
+      return {book,env:{...env,COMPANY_ID:meta.id,COMPANY_NAME:meta.name,CURRENCY:meta.currency,COUNTRY:meta.country},readSecuritiesRegister:actor=>book.securitiesRegister(actor,null)};
+    };
+    return serveWorkspaceMcp(req,body,scopedMode,identity,resolve,true);
+  }
+  const mcp=path==="/mcp";
   // A misconfigured shared audience would let a browser or MCP caller
   // cross the financial operation boundary. Fail closed before opening a book.
   if (mcp && (!env.MCP_AUD || !env.ACCESS_AUD || env.MCP_AUD === env.ACCESS_AUD))
     return fail(403, "Forbidden");
   let identity = await principal(
     req,
-    mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
+    mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,!mcp
   ).catch(() => null);
   // Existing reader audience is unchanged; only a distinct, explicitly
   // enabled exclusive audience and verified immutable subject can write drafts.
@@ -367,14 +416,20 @@ async function handle(req, env) {
   if (!identity) return fail(403, "Forbidden");
   const { actor, email } = identity;
   const url = new URL(req.url);
-  const directoryBook=()=>env.BOOKS.getByName("captable:companies:v1:"+env.COMPANY_ID);
+  const adminEmails=env.CAPTABLE_ADMINS.split(",").map(s=>s.trim()).filter(Boolean);
+  const directoryBook=()=>env.BOOKS.getByName("captable:companies:v1:"+base);
+  const baseRole=identity.admin?"owner":mcp?null:await directoryBook().teamRole(base,base,identity);
+  if(!mcp&&url.pathname==="/api/captable/v1/team/accept"){
+    if(env.MODE!=="live")return fail(423,"Workspace not live");
+    return serveTeamAccept(req,body,directoryBook(),identity,base,adminEmails);
+  }
   const companiesRoute=url.pathname==="/api/captable/v1/companies";
   const companyApi=url.pathname.match(/^\/api\/captable\/v1\/company\/([0-9a-f-]{36})(\/.*)$/);
   if(companiesRoute){
     if(env.MODE!=="live")return fail(423,"Workspace not live");
-    if(req.method==="GET")return reply({...await directoryBook().directory(actor,null),base:{name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY},creationEnabled:env.ALLOW_COMPANY_CREATION==="true"});
+    if(req.method==="GET")return reply({...await directoryBook().directory(actor,null),base:baseRole?{name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY}:null,creationEnabled:identity.admin&&env.ALLOW_COMPANY_CREATION==="true"});
     if(req.method!=="POST")return fail(405,"Method not allowed");
-    if(env.ALLOW_COMPANY_CREATION!=="true")return fail(403,"Company creation is not enabled");
+    if(!identity.admin||env.ALLOW_COMPANY_CREATION!=="true")return fail(403,"Company creation is not enabled");
     if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
     let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
     if(input?.op!=="create")return fail(400,"Invalid company command");
@@ -391,11 +446,13 @@ async function handle(req, env) {
       return reply({company:completed.company},201);
     }catch{return fail(503,"Company setup interrupted; retry the same request");}
   }
+  let role=baseRole;
   if(companyApi){
     if(env.MODE!=="live")return fail(404,"Company not found");
     const meta=await directoryBook().directory(actor,{op:"get",id:companyApi[1]});
     if(!meta)return fail(404,"Company not found");
     await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
+    role=meta.role;
     env={...env,COMPANY_ID:meta.id,COMPANY_NAME:meta.name,CURRENCY:meta.currency,COUNTRY:meta.country,MODE:"live",MEMBER_ROLE:meta.role};
     url.pathname="/api/captable/v1"+companyApi[2];
   }
@@ -404,6 +461,66 @@ async function handle(req, env) {
       locationHint: "oc",
     });
   if (mcp) return serve(req, body, book, env, evaluate, draft);
+  const apiRoot="/api/captable/v1";
+  let member=null;
+  if(url.pathname.startsWith(apiRoot+"/")){
+    const relative=url.pathname.slice(apiRoot.length);
+    if(!role)return fail(403,"Company membership required");
+    member=await directoryBook().teamIdentity(base,env.COMPANY_ID,identity);
+    role=member?.role;
+    if(!role||!canAccessRoute(role,req.method,relative))return fail(403,"Company membership or role required");
+    env={...env,MEMBER_ROLE:role};
+    if(isTeamRoute(relative)){if(env.MODE!=="live")return fail(423,"Workspace not live");return serveTeamRoute(req,body,relative,directoryBook(),book(),identity,base,env.COMPANY_ID,role,adminEmails,member.grantId||null);}
+    const scopedIdentity={...identity,role,grantId:member.grantId||null};
+    if(/^\/updates(?:\/[0-9a-f-]{36})?$/.test(relative)){if(env.MODE!=="live")return fail(423,"Workspace not live");return serveCompanyUpdates(req,body,relative,directoryBook(),book(),identity,base,env.COMPANY_ID,adminEmails);}
+    if(/^\/signing(?:\/[0-9a-f-]{36}(?:\/(?:document|signed-pdf|pdf-preview))?)?$/.test(relative))return serveSigning(req,env,scopedIdentity,book,url.pathname,body);
+    if(/^\/document-index(?:\/[0-9a-f-]{36}(?:\/pdf-preview)?|\/rooms\/[0-9a-f-]{36})?$/.test(relative))return serveDocumentIndex(req,env,scopedIdentity,book,url.pathname);
+    if(["/billing","/billing/checkout","/billing/portal"].includes(relative))return serveBilling(req,env,{actor,role,ledger:billingBook,route:relative.slice(1),companyPrefix:companyApi?"/company/"+env.COMPANY_ID:"/company"});
+    if(["/bank-accounts","/bank-accounts/manage"].includes(relative))return serveBankAccounts(req,env,{actor,role,route:relative.slice(1)});
+    const pm=relative.match(/^\/settings\/(company|profile)(\/image)?$/);
+    if(pm)return serveProfileSettings(req,env,actor,email,book,pm[1],Boolean(pm[2]),body);
+    if(relative==="/developer"){
+      if(env.MODE!=="live"||role!=="owner")return fail(403,"Forbidden");
+      if(req.method==="GET")return reply(await book().workspaceMcpGrant(actor,null));
+      if(req.method!=="POST")return fail(405,"Method not allowed");
+      if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+      let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+      if(!input)return fail(422,"Missing grant command");
+      const result=await book().workspaceMcpGrant(actor,input);
+      return result.error?fail(result.status,result.error):reply(result);
+    }
+  }else if(req.method==="GET"&&!baseRole&&(url.pathname==="/"||url.pathname==="/company"||url.pathname==="/company/")){
+    const list=await directoryBook().directory(actor,null),first=list.companies[0];
+    return new Response(null,{status:302,headers:{Location:first?"/company/"+first.id+(first.role==="signer"?"/documents/esign":""):"/company/invite","Cache-Control":"private, no-store"}});
+  }
+
+  if(url.pathname==="/api/captable/v1/internal/opsfold"){if(req.method!=="GET")return fail(405,"Method not allowed");return reply(await readInternalData(env,env.COMPANY_ID));}
+  const securitiesReceipt=url.pathname.match(/^\/api\/captable\/v1\/securities\/register\/request\/([0-9a-f-]{36})$/);
+  if(securitiesReceipt){
+    if(req.method!=="GET")return fail(405,"Method not allowed");
+    if(env.MODE!=="live")return fail(423,"Workspace not live");
+    return reply(await book().securitiesRegister(actor,{op:"requestStatus",requestId:securitiesReceipt[1]}));
+  }
+  if(url.pathname==="/api/captable/v1/fundraising/register"){
+    if(env.MODE!=="live"||role!=="owner")return fail(403,"Forbidden");
+    if(req.method==="GET")return reply(await book().fundraisingRegister(actor,null));
+    if(req.method!=="POST")return fail(405,"Method not allowed");
+    if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+    let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+    if(input===null)return fail(422,"Missing fundraising command");
+    const result=await book().fundraisingRegister(actor,input);
+    return result.error?fail(result.status,result.error):reply(result);
+  }
+  if(url.pathname==="/api/captable/v1/securities/register"){
+    if(env.MODE!=="live")return fail(423,"Workspace not live");
+    if(req.method==="GET"){const value=await book().securitiesRegister(actor,null);return reply({...value,writeEnabled:value.writeEnabled&&role==="owner"});}
+    if(req.method!=="POST")return fail(405,"Method not allowed");
+    if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+    let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+    if(!input?.op||input.op==="requestStatus")return fail(400,"Invalid register command");
+    const result=await book().securitiesRegister(actor,input);
+    return result.error?fail(result.status,result.error):reply(result);
+  }
   const documentMatch=url.pathname.match(/^\/api\/captable\/v1\/workspace\/data-rooms\/([0-9a-f-]{36})\/files(?:\/([0-9a-f-]{36}))?$/);
   if(documentMatch) return serveDocuments(req,env,actor,book,documentMatch);
   const root = "/api/captable/v1";
@@ -453,17 +570,20 @@ async function handle(req, env) {
         currency: env.CURRENCY,
         country: env.COUNTRY,
         identityAuthority: companyApi?"Cloudflare Access + company membership":"Cloudflare Access",
-        memberRole:companyApi?env.MEMBER_ROLE:"administrator",
-        billingConfigured: false,
-        teamManagementConfigured: false,
+        memberRole:companyApi?role:identity.admin?"administrator":role,
+        memberPolicy:role,
+        billingConfigured: billingConfigured(env),
+        bankAccountsConfigured:receivingConfigured(env),
+        teamManagementConfigured:live&&Boolean(role),
         documentStorageConfigured: Boolean(env.DOCUMENTS),
       });
-    if (url.pathname === root + "/ownership")
+    if (url.pathname === root + "/ownership"){
+      const ledger=preview?null:await book().securitiesRegister(actor,null);
       return reply({
-        snapshot: preview
-          ? null
-          : ((await book().snapshot())?.projection ?? null),
+        snapshot:preview?null:((await book().snapshot())?.projection??null),
+        recorded:ledger?.reconciliation?.journalEntries>0?{activeShares:ledger.reconciliation.activeShares,internalConsistent:ledger.reconciliation.internalConsistent,journalEntries:ledger.reconciliation.journalEntries,scope:ledger.reconciliation.scope}:null,
       });
+    }
     if (live && url.pathname === root + "/register")
       return reply(await book().register(actor, null));
     if (url.pathname === root + "/records")

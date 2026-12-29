@@ -11,20 +11,23 @@ const steps = [
   { kind: "transactions", href: "securities/transactions", title: "Reconcile transactions", description: "Track exercises, transfers and other recorded events." },
 ];
 
-function Step({ step }) {
+const recordKeys={"equity-plans":"plans","share-classes":"classes",stakeholders:"stakeholders",options:"grants",shares:"lots",transactions:"events"};
+function Step({ step, ledger }) {
   const { data, isPending, isError } = useQuery({
     queryKey: ["workspace", step.kind],
     queryFn: () => request("workspace/" + step.kind),
-    retry: false,
+    retry: false,enabled:step.kind==="data-rooms",
   });
-  const count = Array.isArray(data?.records) ? data.records.length : null;
+  const status=step.kind==="data-rooms"?{data,isPending,isError}:ledger;
+  const records=step.kind==="data-rooms"?status.data?.records:status.data?.[recordKeys[step.kind]];
+  const count=Array.isArray(records)?records.length:null;
   return (
     <a className="flex items-start justify-between gap-4 rounded-lg border p-4 transition-colors hover:bg-muted/50 focus-visible:outline focus-visible:outline-2" href={(location.pathname.match(/^\/company\/[0-9a-f-]{36}(?:\/|$)/)?.[0]?.replace(/\/$/,"")||"/company")+"/"+step.href}>
       <div className="min-w-0">
         <h2 className="font-medium">{step.title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{step.description}</p>
         <p className="mt-2 text-xs text-muted-foreground" aria-live="polite">
-          {isPending ? "Checking records…" : isError || count === null ? "Records unavailable" : count === 0 ? "No workspace records yet" : count + (count === 1 ? " workspace record" : " workspace records")}
+          {status.isPending ? "Checking records…" : status.isError || count === null ? "Records unavailable" : count === 0 ? "No recorded entries yet" : count + (count === 1 ? " recorded entry" : " recorded entries")}
         </p>
       </div>
       <span aria-hidden="true" className="shrink-0 text-lg text-muted-foreground">↗</span>
@@ -33,6 +36,7 @@ function Step({ step }) {
 }
 
 export default function AuEsop() {
+  const ledger=useQuery({queryKey:["securities-register"],queryFn:()=>request("securities/register"),retry:false});
   return (
     <section className="mx-auto w-full max-w-5xl space-y-6 py-3">
       <header className="space-y-2">
@@ -45,9 +49,9 @@ export default function AuEsop() {
       </header>
       <div className="space-y-2">
         <h2 className="text-base font-semibold">Your workflow</h2>
-        <p className="text-xs text-muted-foreground">Counts reflect all records in each workspace, not an assessment of scheme eligibility or completion.</p>
+        <p className="text-xs text-muted-foreground">Counts reflect recorded register entries (or private data rooms), not proposed drafts, eligibility or scheme completion.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          {steps.map(step => <Step key={step.kind} step={step} />)}
+          {steps.map(step => <Step key={step.kind} step={step} ledger={ledger} />)}
         </div>
       </div>
       <div className="rounded-lg border p-4 space-y-3">

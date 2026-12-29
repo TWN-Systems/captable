@@ -678,3 +678,48 @@ test("R2 interrupted uploads are invisible until atomic receipt; same retry reco
   assert.equal((await get(filePath+"/"+id,"")).status,403);
  }finally{await runner.dispose();await rm(path,{recursive:true,force:true})}
 });
+
+test("actual historical securities register records typed stakeholder/class/plan/grant, issue/transfer/cancel/exercise and reconciles exact quantities",async()=>{
+ const opts=options("registered-company");opts.bindings.COUNTRY="AU";opts.bindings.SECURITIES_REGISTER_WRITES="true";
+ await mf.setOptions(opts);
+ const evidence={evidenceReference:"Synthetic approved source",evidenceDate:"2026-10-01"};
+ const act=(op,fields,requestId=crypto.randomUUID(),token=auth)=>send("securities/register",{op,requestId,fields:{...evidence,...fields}},token);
+ const get=async()=>{const r=await send("securities/register");assert.equal(r.status,200);return r.json()};
+ const record=async(op,fields)=>{const r=await act(op,fields);assert.equal(r.status,200,await r.clone().text());return r.json()};
+ const holder=(await record("recordStakeholder",{name:"Shareholder A",email:"a@example.org",stakeholderType:"INDIVIDUAL",currentRelationship:"FOUNDER",country:"AU"})).recordId;
+ const recipient=(await record("recordStakeholder",{name:"Shareholder B",email:"b@example.org",stakeholderType:"INDIVIDUAL",currentRelationship:"INVESTOR",country:"AU"})).recordId;
+ assert.equal((await act("recordStakeholder",{name:"Duplicate email",email:"A@example.org",stakeholderType:"INDIVIDUAL",currentRelationship:"FOUNDER",country:"AU"})).status,409);
+ const cls=(await record("recordShareClass",{name:"Ordinary",classType:"COMMON",initialSharesAuthorized:"9007199254741999",boardApprovalDate:"2026-01-01",stockholderApprovalDate:"2026-01-02",votesPerShare:"1",parValue:"0",pricePerShare:"1.000001",seniority:"0",conversionRights:"CONVERTS_TO_FUTURE_ROUND",liquidationPreferenceMultiple:"0",participationCapMultiple:"0"})).recordId;
+ const planId=(await record("recordPlan",{name:"Plan",shareClassId:cls,boardApprovalDate:"2026-02-01",planEffectiveDate:"2026-02-02",initialSharesReserved:"100",defaultCancellationBehavior:"RETURN_TO_POOL"})).recordId;
+ const grantId=(await record("recordGrant",{grantId:"G-001",stakeholderId:holder,equityPlanId:planId,type:"NSO",quantity:"80",exercisePrice:"0.5",cliffYears:"0",vestingYears:"1",issueDate:"2026-03-01",expirationDate:"2027-03-01",vestingStartDate:"2026-03-01",boardApprovalDate:"2026-02-28"})).recordId;
+ assert.equal((await act("recordGrant",{grantId:"G-002",stakeholderId:holder,equityPlanId:planId,type:"NSO",quantity:"21",exercisePrice:"0.5",cliffYears:"0",vestingYears:"1",issueDate:"2026-03-01",expirationDate:"2027-03-01",vestingStartDate:"2026-03-01",boardApprovalDate:"2026-02-28"})).status,422);
+ const issueFields={certificateId:"CS-001",stakeholderId:holder,shareClassId:cls,quantity:"9007199254740993",pricePerShare:"1.000001",effectiveDate:"2026-04-01",boardApprovalDate:"2026-03-31"};
+ const issueId=crypto.randomUUID();
+ const issueRace=await Promise.all([act("recordIssue",issueFields,issueId),act("recordIssue",issueFields,issueId)]);
+ assert.deepEqual(issueRace.map(r=>r.status),[200,200]);
+ const [one,two]=await Promise.all(issueRace.map(r=>r.json()));assert.equal(one.recordId,two.recordId);
+ assert.equal((await act("recordIssue",{...issueFields,quantity:"1"},issueId)).status,409);
+ assert.equal((await act("recordIssue",{...issueFields,certificateId:"CS-002",quantity:"907"})).status,422);
+ assert.equal((await act("recordIssue",{...issueFields,quantity:"1"})).status,409);
+ const transfer=(await record("recordTransfer",{sourceLotId:one.recordId,stakeholderId:recipient,certificateId:"CS-003",quantity:"30",effectiveDate:"2026-05-01"})).recordId;
+ await record("recordCancellation",{sourceLotId:transfer,quantity:"5",effectiveDate:"2026-05-02"});
+ assert.equal((await act("recordCancellation",{sourceLotId:transfer,quantity:"26",effectiveDate:"2026-05-03"})).status,422);
+ assert.equal((await act("recordCancellation",{sourceLotId:transfer,quantity:"1",effectiveDate:"2026-04-30"})).status,422);
+ assert.equal((await act("recordExercise",{grantRecordId:grantId,certificateId:"CS-004",quantity:"50",vestedApprovedQuantity:"20",effectiveDate:"2026-10-01"})).status,422);
+ await record("recordExercise",{grantRecordId:grantId,certificateId:"CS-004",quantity:"20",vestedApprovedQuantity:"20",effectiveDate:"2026-10-01"});
+ const state=await get();
+ assert.equal(state.reconciliation.internalConsistent,true);assert.equal(state.reconciliation.activeShares,"9007199254741008");
+ assert.equal(state.holdings.find(x=>x.stakeholderId===recipient).quantity,"25");
+ assert.equal(state.holdings.find(x=>x.stakeholderId===holder).quantity,"9007199254740983");
+ assert.equal(state.grants[0].remaining,"60");assert.equal(state.events.filter(e=>e.action==="recordIssue").length,1);
+ const status=await (await send("securities/register/request/"+issueId)).json();assert.equal(status.recorded,true);assert.equal(status.receipt.recordId,one.recordId);
+ const otherActor=await sign("cap",email,"5m","other-recording-admin");
+ assert.equal((await (await send("securities/register/request/"+issueId,null,otherActor)).json()).recorded,false);
+ assert.ok((await (await send("workspace/audits")).json()).events.some(e=>e.action==="recordExercise"));
+ assert.equal((await act("recordIssue",{...issueFields,certificateId:"X",stakeholderId:crypto.randomUUID(),quantity:"1"})).status,422);
+ const other=options("registered-isolated");other.bindings.SECURITIES_REGISTER_WRITES="true";await mf.setOptions(other);
+ assert.deepEqual((await get()).holdings,[]);assert.equal((await act("recordCancellation",{sourceLotId:transfer,quantity:"1",effectiveDate:"2026-05-03"})).status,422);
+ opts.bindings.SECURITIES_REGISTER_WRITES="false";await mf.setOptions(opts);
+ assert.equal((await get()).reconciliation.activeShares,"9007199254741008");
+ assert.equal((await act("recordCancellation",{sourceLotId:transfer,quantity:"1",effectiveDate:"2026-05-03"})).status,403);
+});

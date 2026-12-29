@@ -1,3 +1,13 @@
+import {FundraisingPage} from "./fundraising-register.jsx";
+import {UpdatesPage} from "./company-updates.jsx";
+import {TeamPage,NotificationsPage,RolesPage,SecurityPage,InvitePage} from "./team.jsx";
+import {SigningPage,DocumentIndex} from "./esign.jsx";
+import {BillingPage,BankAccountsPage} from "./billing.jsx";
+import {CompanyProfile} from "./company-profile.jsx";
+import Developer from "./developer.jsx";
+import InternalData from "./internal-data.jsx";
+import { USEquity } from "./us-equity.jsx";
+import { SecuritiesRegister } from "./securities-ledger.jsx";
 import { Module, ReportPage, AuditPage, SettingsPage, NewCompany } from "./workspace.jsx";
 import { RecordsPanel } from "@/components/records/records-actions";
 import { createRoot } from "react-dom/client";
@@ -20,15 +30,41 @@ const modules = {
 function Content({ data }) {
   const segments=usePathname().split("/").slice(2);
   const route = (/^[0-9a-f-]{36}$/.test(segments[0])?segments.slice(1):segments).join("/");
+  if(data.memberPolicy==="signer"&&!route.startsWith("documents/esign")&&!["settings/team","settings/profile","settings/notifications","settings/roles","settings/security"].includes(route))return <SigningPage company={data}/>;
+  if(route==="updates"||/^updates\/[0-9a-f-]{36}$/.test(route))return <UpdatesPage company={data}/>;
+  if(["fundraise/safes","fundraise/convertible-notes","fundraise/investments"].includes(route)&&data.memberPolicy==="owner")return <FundraisingPage key={route} kind={{"fundraise/safes":"safe","fundraise/convertible-notes":"note","fundraise/investments":"investment"}[route]} company={data} drafts={<Module kind={modules[route]} company={data}/>}/>;
+  if(route==="settings/team")return <TeamPage company={data}/>;
+  if(route==="settings/notifications")return <NotificationsPage company={data}/>;
+  if(route==="settings/roles")return <RolesPage company={data}/>;
+  if(route==="settings/security"||route.startsWith("settings/security/"))return <SecurityPage company={data}/>;
+  if(route==="settings/company"||route==="settings/profile")return <CompanyProfile kind={route.split("/").pop()} company={data}/>;
+  if(route==="settings/billing")return <BillingPage company={data}/>;
+  if(route==="settings/bank-accounts")return <BankAccountsPage company={data}/>;
+  if(route==="settings/developer")return <Developer company={data}/>;
+  if(route==="documents/esign")return <SigningPage company={data}/>;
+  const signMatch=route.match(/^documents\/esign\/(?:v\/)?([0-9a-f-]{36})$/);
+  if(signMatch)return <SigningPage company={data} requestId={signMatch[1]}/>;
+  if(route==="documents")return <DocumentIndex company={data}/>;
+  if(route==="documents/share/analytics")return <section className="space-y-4"><h1 className="text-xl font-semibold">Document access evidence</h1><p>Private document receipt index below. External share links and visitor analytics are not enabled; no inferred access counts are shown.</p><DocumentIndex company={data}/></section>;
+  const roomMatch=route.match(/^documents\/data-rooms\/([0-9a-f-]{36})$/);
+  if(roomMatch)return <DocumentIndex company={data} roomId={roomMatch[1]}/>;
+  const fileMatch=route.match(/^documents\/([0-9a-f-]{36})$/);
+  if(fileMatch)return <DocumentIndex company={data} fileId={fileMatch[1]}/>;
   if (route === "records") return data.live ? <RecordsPanel /> : <Records />;
-  if (route === "captable") return <Ownership />;
+  if (route === "captable") return <SecuritiesRegister section="holdings" company={data} legacyOwnership={<Ownership/>}/>;
   if (!route || route === "fundraise/planning")
     return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
   if (route === "au-esop") return <AuEsop />;
+  if(route==="3921"||route==="409a")return <USEquity kind={route} company={data}/>;
   if (route === "new") return <NewCompany company={data}/>;
-  if (route === "reports") return <ReportPage company={data}/>;
+  if(route==="internal")return <InternalData/>;
+  if(route==="internal/tasks")return <Module key={route} kind="internal" company={data}/>;
+  if (route === "reports") return <>{data.memberPolicy!=="viewer"&&<ReportPage company={data}/>}<SecuritiesRegister section="reports" company={data}/></>;
   if (route === "audits") return <AuditPage/>;
   if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;
+  const ledgerSections={"stakeholders":"stakeholders","share-classes":"share-classes","equity-plans":"equity-plans","securities/shares":"shares","securities/options":"options","securities/transactions":"transactions"};
+  if(Object.hasOwn(ledgerSections,route))return <SecuritiesRegister key={route} section={ledgerSections[route]} company={data} drafts={data.memberPolicy!=="viewer"&&<Module key={route} kind={modules[route]} company={data}/>}/>;
+  if (Object.hasOwn(modules,route)&&data.memberPolicy==="viewer"&&route!=="documents/data-rooms")return <EmptyState title="Restricted planning records" subtitle="Your company role does not include access to private drafts."/>;
   if (Object.hasOwn(modules,route)) return <Module key={route} kind={modules[route]} company={data}/>;
   const label = route.split("/").pop().replaceAll("-", " ");
   return <EmptyState title={label.charAt(0).toUpperCase()+label.slice(1)} subtitle="This module is not connected to the Worker yet." />;
@@ -65,7 +101,7 @@ function Workspace() {
     name: data.name,
     country: data.country,
   };
-  const listed=directory.data?[{company:{publicId:"company",name:directory.data.base.name,country:directory.data.base.country}},...directory.data.companies.map(c=>({company:{publicId:"company/"+c.id,name:c.name,country:c.country}}))]:[{company}];
+  const listed=directory.data?[...(directory.data.base?[{company:{publicId:"company",name:directory.data.base.name,country:directory.data.base.country}}]:[]),...directory.data.companies.map(c=>({company:{publicId:"company/"+c.id,name:c.name,country:c.country}}))]:[{company}];
   return (
     <Identity.Provider value={{ name: data.email, email: data.email }}>
       <Dashboard companies={listed} publicId={publicId}>
@@ -121,7 +157,7 @@ function Ownership() {
 createRoot(document.getElementById("app")).render(
   <QueryClientProvider client={cache}>
     <main>
-      <Workspace />
+      {location.pathname==="/company/invite"?<InvitePage/>:<Workspace />}
     </main>
   </QueryClientProvider>,
 );
