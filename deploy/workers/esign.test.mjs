@@ -1,0 +1,92 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Miniflare } from "miniflare";
+import { generateKeyPair, SignJWT, exportJWK } from "jose";
+import {mkdtemp,rm} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+const {privateKey,publicKey}=await generateKeyPair("RS256"),key={...(await exportJWK(publicKey)),kid:"test"};
+const issuer="https://fixture.cloudflareaccess.com",origin="https://cap.example.org";
+const sign=async (email,sub,aud="cap")=>new SignJWT({email}).setProtectedHeader({alg:"RS256",kid:"test"}).setIssuedAt().setExpirationTime("5m").setAudience(aud).setSubject(sub).setIssuer(issuer).sign(privateKey);
+const owner=await sign("owner@example.org","owner-1"),alice=await sign("alice@example.org","alice-1"),bob=await sign("bob@example.org","bob-1"),other=await sign("other@example.org","other-1");
+const claims={owner,alice,bob,other};
+const options=(persist,company="fixture-one")=>({modules:[{type:"ESModule",path:"build/worker.mjs"},{type:"CompiledWasm",path:"build/captable_edge_bg.wasm"}],compatibilityDate:"2026-08-01",
+ bindings:{COMPANY_ID:company,MODE:"live",COMPANY_NAME:"Fixture",CURRENCY:"AUD",CAPTABLE_HOST:"cap.example.org",CAPTABLE_ADMINS:"owner@example.org,alice@example.org,bob@example.org,other@example.org",ACCESS_AUD:"cap",ACCESS_ISSUER:issuer,ALLOW_COMPANY_CREATION:"true"},
+ durableObjects:{BOOKS:{className:"CompanyBook",useSQLite:true}},durableObjectsPersist:join(persist,"do"),r2Buckets:["DOCUMENTS"],r2Persist:join(persist,"r2"),outboundService:async()=>Response.json({keys:[key]})});
+const temp=await mkdtemp(join(tmpdir(),"signing-proof-"));
+let mf=new Miniflare(options(temp));
+test.after(async()=>{await mf.dispose();await rm(temp,{recursive:true,force:true})});
+const send=(path,data,token=owner,headers={})=>mf.dispatchFetch(origin+"/api/captable/v1/"+path,{method:data?"POST":"GET",headers:{"cf-access-jwt-assertion":token,origin,"content-type":"application/json",...headers},body:data?JSON.stringify(data):undefined});
+const read=async (res,status=200)=>{assert.equal(res.status,status,await res.clone().text());return res.json()};
+const createRoom=async()=>{const x=await read(await send("workspace/data-rooms",{op:"create",fields:{name:"Private room"}}));return x.record.id};
+async function upload(room,bytes="signed document bytes"){
+ const r=await mf.dispatchFetch(origin+"/api/captable/v1/workspace/data-rooms/"+room+"/files",{method:"POST",headers:{"cf-access-jwt-assertion":owner,origin,"content-type":"application/octet-stream","x-file-name":"contract.txt","x-request-id":crypto.randomUUID()},body:bytes});
+ return read(r,201)
+}
+let room,file,req,first;
+const create=(overrides={})=>({op:"create",requestId:crypto.randomUUID(),title:"Share plan review",roomId:room,fileId:file.id,recipients:[{email:"alice@example.org",name:"Alice"},{email:"bob@example.org",name:"Bob"}],ordered:true,message:"Review exact document",...overrides});
+const decide=(id,who="Alice",decision="accept",sha256=file.sha256)=>({op:"decide",id,decision,name:decision==="accept"?who:"",sha256,consent:decision==="accept"});
+test("committed document index and exact ordered multi-recipient signing",async()=>{
+ room=await createRoom();
+ const empty=await read(await send("document-index/rooms/"+room));assert.equal(empty.rooms[0].id,room);assert.equal(empty.files.length,0);
+ file=await upload(room);
+ const index=await read(await send("document-index"));assert.equal(index.files[0].sha256,file.sha256);
+ const detail=await read(await send("document-index/"+file.id));assert.equal(detail.files[0].roomId,room);
+ req=create();first=(await read(await send("signing",req),201)).request;
+ assert.equal(first.state,"pending");assert.equal(first.document.sha256,file.sha256);
+ const repeat=await read(await send("signing",req),201);assert.equal(repeat.replayed,true);assert.equal(repeat.request.id,first.id);
+ await read(await send("signing",{...req,title:"Changed"}),409);
+ await read(await send("signing",create({recipients:[{email:"alice@example.org",name:"A"},{email:"Alice@example.org",name:"A2"}]})),422);
+ await read(await send("signing",create({fileId:crypto.randomUUID()})),404);
+ const bytes=await send("signing/"+first.id+"/document",null,alice);assert.equal(await bytes.text(),"signed document bytes");
+ await read(await send("signing",decide(first.id,"Bob"),bob),409);
+ await read(await send("signing",decide(first.id,"Alice","accept","0".repeat(64)),alice),409);
+ await read(await send("signing",decide(first.id,"Not assigned"),other),404);
+ const a=await read(await send("signing",decide(first.id),alice));assert.equal(a.request.state,"pending");assert.equal(a.receipt.actorSubject,"alice-1");assert.equal(a.receipt.documentSha256,file.sha256);assert.equal(a.receipt.identityIssuer,issuer);assert.equal(a.receipt.signatureName,"Alice");
+ const replay=await read(await send("signing",decide(first.id),alice));assert.equal(replay.replayed,true);assert.equal(replay.receipt.eventId,a.receipt.eventId);
+ await read(await send("signing",decide(first.id,"Another name"),alice),409);
+ const otherSubject=await sign("alice@example.org","alice-2");
+ await read(await send("signing",decide(first.id),otherSubject),404);
+ const b=await read(await send("signing",decide(first.id,"Bob"),bob));assert.equal(b.request.state,"complete");assert.equal(b.request.acceptedCount,2);
+ await read(await send("signing",{op:"revoke",id:first.id}),409);
+ const audits=await read(await send("workspace/audits"));assert.equal(audits.events.filter(x=>x.record_id===first.id&&x.action==="signing_accepted").length,2);
+});
+test("decline, revoke, auth, content integrity and durable restart",async()=>{
+ let r=(await read(await send("signing",create({ordered:false})),201)).request;
+ const d=await read(await send("signing",decide(r.id,"","decline"),bob));assert.equal(d.request.state,"declined");
+ assert.equal((await read(await send("signing",decide(r.id,"","decline"),bob))).replayed,true);
+ await read(await send("signing",decide(r.id),alice),409);
+ r=(await read(await send("signing",create()),201)).request;
+ const revoked=await read(await send("signing",{op:"revoke",id:r.id}));assert.equal(revoked.request.state,"revoked");
+ assert.equal((await read(await send("signing",{op:"revoke",id:r.id}))).replayed,true);
+ await read(await send("signing",decide(r.id),alice),409);
+ const pending=(await read(await send("signing",create()),201)).request;
+ await read(await send("signing",decide(pending.id),await sign("alice@example.org","alice-1","other")),403);
+ await read(await send("signing",decide(pending.id),alice,{origin:"https://evil.example.org"}),403);
+ const bucket=await mf.getR2Bucket("DOCUMENTS"),address="captable/v1/fixture-one/rooms/"+room+"/"+file.id;
+ await bucket.put(address,"tampered document!!!");
+ await read(await send("signing/"+pending.id+"/document",null,alice),503);
+ await read(await send("signing",decide(pending.id),alice),503);
+ await read(await send("signing",create()),503);
+ await bucket.put(address,"signed document bytes");
+ const accepted=await read(await send("signing",decide(pending.id),alice));
+ await mf.dispose();mf=new Miniflare(options(temp));
+ const restored=await read(await send("signing/"+pending.id));
+ assert.equal(restored.request.recipients[0].evidence.eventId,accepted.receipt.eventId);
+ const again=await read(await send("signing",decide(pending.id),alice));assert.equal(again.receipt.eventId,accepted.receipt.eventId);
+ const second=(await read(await send("companies",{op:"create",requestId:crypto.randomUUID(),name:"Separate tenant",country:"AU",currency:"AUD"}),201)).company;
+ await read(await send("company/"+second.id+"/signing/"+pending.id),404);
+ await read(await send("company/"+second.id+"/document-index/"+file.id),404);
+ await read(await send("company/"+second.id+"/signing/"+pending.id,null,alice),404);
+});
+test("restricted signer DO authority independently excludes nonrecipients",async()=>{
+ const ns=await mf.getDurableObjectNamespace("BOOKS"),stub=ns.get(ns.idFromName("captable:v1:fixture-one"));
+ const identity=(email,actor)=>({email,actor,issuer,role:"signer"});
+ const assigned=identity("alice@example.org","alice-1"),foreign=identity("stranger@example.org","stranger-1");
+ const list=await stub.signing(assigned,{op:"list"});assert.ok(list.requests.length>=1);
+ assert.ok(list.requests.every(r=>r.recipients.length===1&&r.recipients[0].email==="alice@example.org"));
+ const denied=await stub.signing(foreign,{op:"get",id:first.id});assert.equal(denied.status,404);
+ assert.equal((await stub.signing(foreign,{op:"list"})).requests.length,0);
+ assert.equal((await stub.signing(assigned,create())).status,403);
+ assert.equal((await stub.signing(assigned,{op:"revoke",id:first.id})).status,403);
+});

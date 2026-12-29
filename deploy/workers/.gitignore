@@ -4,3 +4,5 @@
 /.wrangler
 /wrangler.jsonc
 /.dev.vars*
+/gui/node_modules
+/__pycache__
