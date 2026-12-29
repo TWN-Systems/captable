@@ -1,0 +1,18 @@
+--- a/deploy/workers/browser.test.mjs
++++ b/deploy/workers/browser.test.mjs
+@@ -88,8 +88,15 @@
+   await page.reload();
+   await page.getByText("Pending upload: retry.txt. Re-select the exact file to retry.").waitFor({timeout:7000});
+   await page.locator('input[type="file"]').setInputFiles(fixture);
++  await page.getByRole("link",{name:"retry.txt",exact:true}).waitFor({timeout:7000});
++  assert.equal(fileIds.length,1); // First POST already committed, link exists before retry.
++  console.log("before retry: committed link",await page.getByRole("link",{name:"retry.txt",exact:true}).count(),"POST count",fileIds.length);
++  const retryResponse=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/files"));
+   await page.getByRole("button",{name:"Retry private upload"}).click();
++  assert.equal((await retryResponse).status(),201);
++  await page.getByText("Pending upload: retry.txt. Re-select the exact file to retry.").waitFor({state:"hidden",timeout:7000});
+   await page.getByRole("link",{name:"retry.txt",exact:true}).waitFor({timeout:7000});
++  console.log("after exact retry: POST count",fileIds.length,"same request ID",fileIds[0]===fileIds[1]);
+   assert.equal(await page.getByRole("link",{name:"retry.txt",exact:true}).count(),1);
+   assert.equal(fileIds.length,2);assert.equal(fileIds[0],fileIds[1]);
+   await page.goto(origin+"/company/"+created+"/settings/team");

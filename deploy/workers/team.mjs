@@ -185,12 +185,12 @@ export function canAccessRoute(role,method,path){
  if(role==="owner")return true;
  if(!grantable(role)||!["GET","POST"].includes(method))return false;
  if(method==="GET"&&["/company","/security","/roles","/team"].includes(path))return true;
- if(path==="/notifications"||path==="/settings/profile")return true;
+ if(path==="/notifications"||path==="/settings/profile"||path==="/settings/profile/image")return true;
  if(/^\/signing(?:\/[0-9a-f-]{36}(?:\/document)?)?$/.test(path))return true; // assignment/role checks inside signing handler
  if(role==="signer")return false;
  if(method==="GET"&&/^\/updates(?:\/[0-9a-f-]{36})?$/.test(path))return true;
  if(method==="GET"&&/^\/document-index(?:\/[0-9a-f-]{36}|\/rooms\/[0-9a-f-]{36})?$/.test(path))return true;
- if(method==="GET"&&["/ownership","/records","/register","/scenarios","/securities/register"].includes(path))return true;
+ if(method==="GET"&&["/ownership","/records","/register","/scenarios","/securities/register","/settings/company","/settings/company/image"].includes(path))return true;
  if(/^\/scenarios\/[A-Za-z0-9_-]{1,100}(?:\/revisions\/[0-9]+)?$/.test(path))return method==="GET"||role==="editor"&&!path.includes("/revisions/");
  if(/^\/workspace\/data-rooms\/[0-9a-f-]{36}\/files(?:\/[0-9a-f-]{36})?$/.test(path))return method==="GET"||role==="editor"&&!/\/files\//.test(path);
  const kind=path.match(/^\/workspace\/([a-z-]{1,40})$/)?.[1];

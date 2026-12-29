@@ -103,6 +103,11 @@ test("cancelled and wrong-identity invitations cannot be used; signer is isolate
  assert.equal(canAccessRoute("signer","POST","/signing/"+crypto.randomUUID()),true);
  assert.equal(canAccessRoute("viewer","POST","/securities/register"),false);
  assert.equal(canAccessRoute("viewer","GET","/securities/register"),true);
+ assert.equal(canAccessRoute("editor","GET","/settings/company"),true);
+ assert.equal(canAccessRoute("viewer","GET","/settings/company/image"),true);
+ assert.equal(canAccessRoute("editor","POST","/settings/company/image"),false);
+ assert.equal(canAccessRoute("signer","GET","/settings/company"),false);
+ assert.equal(canAccessRoute("viewer","POST","/settings/profile/image"),true);
  const base=await makeInvite("viewer@example.org","viewer","");
  const res=await claim(base,viewer,"base");assert.equal(res.status,200);assert.equal((await res.json()).companyPath,"/company");
  assert.equal((await req("company",viewer)).status,200);

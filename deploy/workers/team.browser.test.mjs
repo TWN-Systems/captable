@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+import {Miniflare} from "miniflare";
+import {generateKeyPair,exportJWK,SignJWT} from "jose";
+test("owner issues private invitation, member accepts, reads notification, owner removes access in Chromium",async()=>{
+ const issuer="https://team-ui.cloudflareaccess.com",host="team-ui.example.org",origin="https://"+host;
+ const {privateKey,publicKey}=await generateKeyPair("RS256");
+ const key={...(await exportJWK(publicKey)),kid:"team-ui"};
+ const sign=(email,sub)=>new SignJWT({email}).setProtectedHeader({alg:"RS256",kid:key.kid}).setIssuer(issuer).setAudience("team-ui").setSubject(sub).setIssuedAt().setExpirationTime("5m").sign(privateKey);
+ const owner=await sign("owner@example.org","owner"),member=await sign("member@example.org","member");
+ const mf=new Miniflare({modules:[{type:"ESModule",path:"build/worker.mjs"},{type:"CompiledWasm",path:"build/captable_edge_bg.wasm"}],compatibilityDate:"2026-08-01",bindings:{COMPANY_ID:"team-ui",COMPANY_NAME:"Synthetic company",MODE:"live",COUNTRY:"AU",CURRENCY:"AUD",CAPTABLE_HOST:host,CAPTABLE_ADMINS:"owner@example.org",ACCESS_AUD:"team-ui",ACCESS_ISSUER:issuer},durableObjects:{BOOKS:{className:"CompanyBook",useSQLite:true}},outboundService:req=>{assert.equal(req.url,issuer+"/cdn-cgi/access/certs");return Response.json({keys:[key]})}});
+ let browser;
+ try{
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
+  const issues=[];
+  const pageFor=async token=>{
+   const page=await browser.newPage({viewport:{width:1280,height:900}});page.on("pageerror",e=>issues.push(e.message));
+   await page.route("**/*",async route=>{
+    const r=route.request();
+    if(!r.url().startsWith(origin+"/"))return route.abort();
+    const headers={...(await r.allHeaders()),"cf-access-jwt-assertion":token};
+    const body=r.postDataBuffer();
+    const res=await mf.dispatchFetch(r.url(),{method:r.method(),headers,redirect:"manual",...(body?{body}:{})});
+    return route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});
+   });
+   return page;
+  };
+  const a=await pageFor(owner),b=await pageFor(member);
+  await a.goto(origin+"/company/settings/team");
+  await a.getByLabel("Email",{exact:true}).fill("member@example.org");
+  await a.getByLabel("Title",{exact:true}).fill("Reviewer");
+  await a.getByRole("button",{name:"Create private invitation"}).click();
+  const linkField=a.getByLabel("Private invitation link");
+  await linkField.waitFor();
+  const link=await linkField.inputValue();
+  assert.ok(new URL(link).hash.includes("company=base"));
+  await b.goto(link);
+  await b.getByRole("heading",{name:"Join a private company workspace"}).waitFor();
+  await b.getByRole("button",{name:"Accept invitation"}).click();
+  await b.waitForURL(origin+"/company");
+  await b.goto(origin+"/company/settings/team");
+  await b.getByText("member@example.org · Verified viewer",{exact:true}).waitFor();
+  assert.equal(await b.getByRole("button",{name:"Create private invitation"}).count(),0);
+  await b.goto(origin+"/company/settings/roles");
+  await b.getByRole("heading",{name:"Roles and permissions"}).waitFor();
+  await b.getByText("Viewer · Your role",{exact:true}).waitFor();
+  await b.goto(origin+"/company/settings/security");
+  await b.getByRole("link",{name:"Sign out of Cloudflare Access"}).waitFor();
+  await b.goto(origin+"/company/settings/notifications");
+  const article=b.locator("article").filter({hasText:"An invited member joined the workspace."});
+  await article.getByRole("button",{name:"Mark read"}).click();
+  await article.getByRole("button",{name:"Mark unread"}).waitFor();
+  await b.reload();
+  await article.getByRole("button",{name:"Mark unread"}).waitFor();
+  await a.goto(origin+"/company/settings/team");
+  const memberRow=a.getByRole("row").filter({hasText:"member@example.org"});
+  await memberRow.getByText("Reviewer",{exact:true}).waitFor();
+  a.once("dialog",dialog=>dialog.accept());
+  await memberRow.getByRole("button",{name:"Remove access"}).click();
+  await memberRow.waitFor({state:"detached"});
+  const denied=await mf.dispatchFetch(origin+"/api/captable/v1/company",{headers:{"cf-access-jwt-assertion":member}});
+  assert.equal(denied.status,403);
+  assert.deepEqual(issues,[]);
+ }finally{await browser?.close();await mf.dispose()}
+});
