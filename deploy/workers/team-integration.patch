@@ -1,0 +1,153 @@
+--- a/deploy/workers/worker.mjs
++++ b/deploy/workers/worker.mjs
+@@ -1,3 +1,5 @@
++import { teamRole, teamIdentity, teamOperation, canAccessRoute, serveTeamAccept, serveTeamRoute, isTeamRoute } from "./team.mjs";
++import { notifications } from "./notifications.mjs";
+ import { directory,validCompanyConfig } from "./companies.mjs";
+ import { serveDocuments } from "./documents.mjs";
+ import { workspace, documentRecords } from "./workspace.mjs";
+@@ -15,7 +17,7 @@
+ const valid = (id) =>
+   typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+ const keys = new Map();
+-async function principal(req, env) {
++async function principal(req, env, allowMember=false) {
+   const issuer = env.ACCESS_ISSUER;
+   if (
+     !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) ||
+@@ -46,11 +48,11 @@
+     .map((s) => s.trim())
+     .filter(Boolean);
+   if (
+-    typeof payload.email === "string" &&
+-    admins.includes(payload.email.toLowerCase()) &&
++    typeof payload.email === "string" && payload.email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) &&
++    (allowMember || admins.includes(payload.email.toLowerCase())) &&
+     valid(payload.sub)
+   )
+-    return { actor: payload.sub, email: payload.email };
++    return { actor: payload.sub, email: payload.email, admin:admins.includes(payload.email.toLowerCase()), issuer };
+ }
+ 
+ function reply(data, status = 200) {
+@@ -108,6 +110,10 @@
+   }
+ 
+   directory(actor, command) { return directory(this.ctx.storage,actor,command); }
++  team(base,company,identity,command,admins) {return teamOperation(this.ctx.storage,base,company,identity,command,admins);}
++  teamRole(base,company,identity){return teamRole(this.ctx.storage,base,company,identity);}
++  teamIdentity(base,company,identity){return teamIdentity(this.ctx.storage,base,company,identity);}
++  notifications(actor,role,command,grantId){return notifications(this.ctx.storage,actor,role,command,grantId);}
+   configureCompany(meta) {
+     if(!validCompanyConfig(meta))throw Error("Invalid company configuration");
+     const config={COMPANY_ID:meta.id,COMPANY_NAME:meta.name,COUNTRY:meta.country,CURRENCY:meta.currency,MODE:"live"};
+@@ -351,7 +357,7 @@
+     return fail(403, "Forbidden");
+   let identity = await principal(
+     req,
+-    mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
++    mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env, !mcp
+   ).catch(() => null);
+   // Existing reader audience is unchanged; only a distinct, explicitly
+   // enabled exclusive audience and verified immutable subject can write drafts.
+@@ -367,14 +373,18 @@
+   if (!identity) return fail(403, "Forbidden");
+   const { actor, email } = identity;
+   const url = new URL(req.url);
+-  const directoryBook=()=>env.BOOKS.getByName("captable:companies:v1:"+env.COMPANY_ID);
++  const base=env.COMPANY_ID;
++  const adminEmails=env.CAPTABLE_ADMINS.split(",").map(s=>s.trim()).filter(Boolean);
++  const directoryBook=()=>env.BOOKS.getByName("captable:companies:v1:"+base);
++  const baseRole=identity.admin?"owner":mcp?null:await directoryBook().teamRole(base,base,identity);
++  if(!mcp&&url.pathname==="/api/captable/v1/team/accept"){if(env.MODE!=="live")return fail(423,"Workspace not live");return serveTeamAccept(req,body,directoryBook(),identity,base,adminEmails);}
+   const companiesRoute=url.pathname==="/api/captable/v1/companies";
+   const companyApi=url.pathname.match(/^\/api\/captable\/v1\/company\/([0-9a-f-]{36})(\/.*)$/);
+   if(companiesRoute){
+     if(env.MODE!=="live")return fail(423,"Workspace not live");
+-    if(req.method==="GET")return reply({...await directoryBook().directory(actor,null),base:{name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY},creationEnabled:env.ALLOW_COMPANY_CREATION==="true"});
++    if(req.method==="GET")return reply({...await directoryBook().directory(actor,null),base:baseRole?{name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY}:null,creationEnabled:identity.admin&&env.ALLOW_COMPANY_CREATION==="true"});
+     if(req.method!=="POST")return fail(405,"Method not allowed");
+-    if(env.ALLOW_COMPANY_CREATION!=="true")return fail(403,"Company creation is not enabled");
++    if(!identity.admin||env.ALLOW_COMPANY_CREATION!=="true")return fail(403,"Company creation is not enabled");
+     if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+     let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+     if(input?.op!=="create")return fail(400,"Invalid company command");
+@@ -391,11 +401,13 @@
+       return reply({company:completed.company},201);
+     }catch{return fail(503,"Company setup interrupted; retry the same request");}
+   }
++  let role=baseRole;
+   if(companyApi){
+     if(env.MODE!=="live")return fail(404,"Company not found");
+     const meta=await directoryBook().directory(actor,{op:"get",id:companyApi[1]});
+     if(!meta)return fail(404,"Company not found");
+     await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
++    role=meta.role;
+     env={...env,COMPANY_ID:meta.id,COMPANY_NAME:meta.name,CURRENCY:meta.currency,COUNTRY:meta.country,MODE:"live",MEMBER_ROLE:meta.role};
+     url.pathname="/api/captable/v1"+companyApi[2];
+   }
+@@ -404,6 +416,15 @@
+       locationHint: "oc",
+     });
+   if (mcp) return serve(req, body, book, env, evaluate, draft);
++  const apiRoot="/api/captable/v1";
++  if(url.pathname.startsWith(apiRoot+"/")){
++    const relative=url.pathname.slice(apiRoot.length);
++    if(!role||!canAccessRoute(role,req.method,relative))return fail(403,"Company membership or role required");
++    if(isTeamRoute(relative)){if(env.MODE!=="live")return fail(423,"Workspace not live");const member=await directoryBook().teamIdentity(base,env.COMPANY_ID,identity);return serveTeamRoute(req,body,relative,directoryBook(),book(),identity,base,env.COMPANY_ID,role,adminEmails,member?.grantId||null);}
++  }else if(req.method==="GET"&&!baseRole&&(url.pathname==="/"||url.pathname==="/company"||url.pathname==="/company/")){
++    const list=await directoryBook().directory(actor,null);const first=list.companies[0];
++    return new Response(null,{status:302,headers:{Location:first?"/company/"+first.id+(first.role==="signer"?"/documents/esign":""):"/company/invite","Cache-Control":"private, no-store"}});
++  }
+   const documentMatch=url.pathname.match(/^\/api\/captable\/v1\/workspace\/data-rooms\/([0-9a-f-]{36})\/files(?:\/([0-9a-f-]{36}))?$/);
+   if(documentMatch) return serveDocuments(req,env,actor,book,documentMatch);
+   const root = "/api/captable/v1";
+@@ -453,9 +474,10 @@
+         currency: env.CURRENCY,
+         country: env.COUNTRY,
+         identityAuthority: companyApi?"Cloudflare Access + company membership":"Cloudflare Access",
+-        memberRole:companyApi?env.MEMBER_ROLE:"administrator",
++        memberRole:companyApi?env.MEMBER_ROLE:identity.admin?"administrator":role,
++        memberPolicy:role,
+         billingConfigured: false,
+-        teamManagementConfigured: false,
++        teamManagementConfigured: live&&Boolean(role),
+         documentStorageConfigured: Boolean(env.DOCUMENTS),
+       });
+     if (url.pathname === root + "/ownership")
+--- a/deploy/workers/gui/app.jsx
++++ b/deploy/workers/gui/app.jsx
+@@ -1,3 +1,4 @@
++import {TeamPage,NotificationsPage,RolesPage,SecurityPage,InvitePage} from "./team.jsx";
+ import { Module, ReportPage, AuditPage, SettingsPage, NewCompany } from "./workspace.jsx";
+ import { RecordsPanel } from "@/components/records/records-actions";
+ import { createRoot } from "react-dom/client";
+@@ -26,6 +27,10 @@
+     return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
+   if (route === "au-esop") return <AuEsop />;
+   if (route === "new") return <NewCompany company={data}/>;
++  if (route === "settings/team") return <TeamPage company={data}/>;
++  if (route === "settings/notifications") return <NotificationsPage company={data}/>;
++  if (route === "settings/roles") return <RolesPage company={data}/>;
++  if (route === "settings/security"||route.startsWith("settings/security/")) return <SecurityPage company={data}/>;
+   if (route === "reports") return <ReportPage company={data}/>;
+   if (route === "audits") return <AuditPage/>;
+   if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;
+@@ -65,7 +70,7 @@
+     name: data.name,
+     country: data.country,
+   };
+-  const listed=directory.data?[{company:{publicId:"company",name:directory.data.base.name,country:directory.data.base.country}},...directory.data.companies.map(c=>({company:{publicId:"company/"+c.id,name:c.name,country:c.country}}))]:[{company}];
++  const listed=directory.data?[...(directory.data.base?[{company:{publicId:"company",name:directory.data.base.name,country:directory.data.base.country}}]:[]),...directory.data.companies.map(c=>({company:{publicId:"company/"+c.id,name:c.name,country:c.country}}))]:[{company}];
+   return (
+     <Identity.Provider value={{ name: data.email, email: data.email }}>
+       <Dashboard companies={listed} publicId={publicId}>
+@@ -121,7 +126,7 @@
+ createRoot(document.getElementById("app")).render(
+   <QueryClientProvider client={cache}>
+     <main>
+-      <Workspace />
++      {location.pathname==="/company/invite"?<InvitePage/>:<Workspace />}
+     </main>
+   </QueryClientProvider>,
+ );
