@@ -1,5 +1,9 @@
 # CapTable private signing and document library (Workers)
 
+The subsequent [PDF template and visual evidence follow-up](ESIGN-PDF.md) adds
+actual PDF placement and derived completion PDF generation; this guide describes
+the original signing baseline.
+
 This feature moves the internal signing workflow onto the existing CompanyBook
 SQLite Durable Object and its private R2 DOCUMENTS binding. A signing request
 references a committed, audit-linked room-document receipt by immutable ID,
