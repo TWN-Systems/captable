@@ -25,7 +25,7 @@ function Content({ data }) {
   if (!route || route === "fundraise/planning")
     return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
   if (route === "au-esop") return <AuEsop />;
-  if (route === "new") return <NewCompany/>;
+  if (route === "new") return <NewCompany company={data}/>;
   if (route === "reports") return <ReportPage company={data}/>;
   if (route === "audits") return <AuditPage/>;
   if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;

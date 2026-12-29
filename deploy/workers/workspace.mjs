@@ -107,12 +107,48 @@ export function workspace(store,env,actor,kind,command) {
   });
 }
 
-export function auditFile(store,actor,room,file) {
+// The committed metadata and audit event share one SQLite transaction. R2
+// alone never confers visibility; abandoned reservations remain recoverable.
+export function documentRecords(store,actor,room,command) {
  const db=store.sql;ensure(db);
+ db.exec("CREATE TABLE IF NOT EXISTS room_documents(id TEXT PRIMARY KEY,room TEXT NOT NULL,actor TEXT NOT NULL,request_id TEXT NOT NULL,name TEXT NOT NULL,digest TEXT NOT NULL,size INTEGER NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,committed_at TEXT,audit_event TEXT,UNIQUE(room,actor,request_id))");
+ const roomExists=()=>db.exec("SELECT id FROM workspace_records WHERE id=? AND kind='data-rooms' AND status!='archived'",room).toArray().length>0;
+ if(!roomExists())return {error:"Data room not found",status:404};
+ const view=r=>({id:r.id,name:r.name,size:r.size,sha256:r.digest,uploadedAt:r.committed_at});
+ const visible="SELECT d.* FROM room_documents d JOIN workspace_audit a ON a.event=d.audit_event AND a.record_id=d.id AND a.actor=d.actor AND a.kind='data-rooms' AND a.action='file_uploaded' AND a.revision=1 WHERE d.room=? AND d.state='committed'";
+ if(command.op==="list"){
+   const rows=db.exec(visible+" ORDER BY d.committed_at DESC,d.id LIMIT 1001",room).toArray();
+   return {files:rows.slice(0,1000).map(view),truncated:rows.length>1000};
+ }
+ if(command.op==="get"){
+   const row=db.exec(visible+" AND d.id=?",room,command.id).toArray()[0];
+   return row?{file:view(row)}:{error:"File not found",status:404};
+ }
+ const {requestId,name,digest,size,id}=command;
+ if(!idOk(requestId)||typeof name!=="string"||!name||name.length>200||
+    typeof digest!=="string"||!/^[0-9a-f]{64}$/.test(digest)||!Number.isSafeInteger(size)||size<1||size>5*1024*1024)
+    return {error:"Invalid document reservation",status:422};
  return store.transactionSync(()=>{
-   if(!db.exec("SELECT id FROM workspace_records WHERE id=? AND kind='data-rooms' AND status!='archived'",room).toArray().length)throw Error("Room not found");
-   const now=new Date().toISOString();
-   db.exec("INSERT INTO workspace_audit VALUES(?,?,?,?,?,?,?)",crypto.randomUUID(),file,"data-rooms",actor,"file_uploaded",1,now);
-   return true;
+   if(!roomExists())return {error:"Data room not found",status:404};
+   let row=db.exec("SELECT * FROM room_documents WHERE room=? AND actor=? AND request_id=?",room,actor,requestId).toArray()[0];
+   if(row&&(row.name!==name||row.digest!==digest||row.size!==size))return {error:"Request ID was used for another file",status:409};
+   if(command.op==="reserve"){
+     if(!row){
+       if(db.exec("SELECT COUNT(*) AS n FROM room_documents WHERE room=?",room).one().n>=1000)return {error:"Room document capacity reached",status:422};
+       const rid=crypto.randomUUID(),now=new Date().toISOString();
+       db.exec("INSERT INTO room_documents VALUES(?,?,?,?,?,?,?,?,?,?,?)",rid,room,actor,requestId,name,digest,size,"pending",now,null,null);
+       row=db.exec("SELECT * FROM room_documents WHERE id=?",rid).one();
+     }
+     return {file:view(row),committed:row.state==="committed"};
+   }
+   if(command.op!=="commit"||!row||row.id!==id)return {error:"Document reservation not found",status:404};
+   if(row.state==="committed"){
+     const verified=db.exec(visible+" AND d.id=?",room,id).toArray()[0];
+     return verified?{file:view(verified)}:{error:"Document receipt inconsistent",status:503};
+   }
+   const now=new Date().toISOString(),event=crypto.randomUUID();
+   db.exec("INSERT INTO workspace_audit VALUES(?,?,?,?,?,?,?)",event,row.id,"data-rooms",actor,"file_uploaded",1,now);
+   db.exec("UPDATE room_documents SET state='committed',committed_at=?,audit_event=? WHERE id=?",now,event,row.id);
+   return {file:view(db.exec(visible+" AND d.id=?",room,id).one())};
  });
 }

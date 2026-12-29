@@ -532,7 +532,7 @@ test("all durable module routes: typed creation, references, CAS, reports, audit
   assert.equal((await get("company-requests",otherActor)).records.length,0);
   assert.equal((await (await send("ownership")).json()).snapshot,null);
   const filePath=origin+"/api/captable/v1/workspace/data-rooms/"+room.id+"/files";
-  const upload=async()=>mf.dispatchFetch(filePath,{method:"POST",headers:{"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/octet-stream","x-file-name":"fixture.txt"},body:new TextEncoder().encode("private synthetic bytes")});
+  const upload=async()=>mf.dispatchFetch(filePath,{method:"POST",headers:{"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/octet-stream","x-file-name":"fixture.txt","x-request-id":crypto.randomUUID()},body:new TextEncoder().encode("private synthetic bytes")});
   const saved=await upload();assert.equal(saved.status,201,await saved.clone().text());
   const file=await saved.json();
   assert.ok((await get("audits")).events.some(e=>e.action==="file_uploaded"&&e.record_id===file.id));
@@ -552,7 +552,7 @@ test("true company creation, scoped selection, new book persistence and independ
  const opts=options("legacy-company");opts.bindings.COUNTRY="AU";opts.bindings.MCP_AUD="cap-mcp";opts.bindings.ALLOW_COMPANY_CREATION="true";opts.r2Buckets=["DOCUMENTS"];
  await mf.setOptions(opts);
  const legacy=await send("workspace/stakeholders",{op:"create",fields:{name:"Legacy person",type:"Individual"}});assert.equal(legacy.status,200);
- const res=await send("companies",{op:"create",name:"Synthetic company one",country:"US",currency:"USD"});
+ const res=await send("companies",{op:"create",requestId:crypto.randomUUID(),name:"Synthetic company one",country:"US",currency:"USD"});
  assert.equal(res.status,201,await res.clone().text());
  const {company}=await res.json(),prefix="company/"+company.id+"/";
  assert.ok(company.id);
@@ -567,7 +567,7 @@ test("true company creation, scoped selection, new book persistence and independ
  assert.equal((await (await send("companies",null,foreign)).json()).companies.length,0);
  assert.equal((await send(prefix+"workspace/stakeholders",null,foreign)).status,404);
  assert.equal((await send(prefix+"workspace/stakeholders",{op:"create",fields:{name:"Cross tenant",type:"Individual"}},foreign)).status,404);
- const bad=await send("companies",{op:"create",id:company.id,name:"Overwrite",country:"AU",currency:"AUD"});
+ const bad=await send("companies",{op:"create",requestId:crypto.randomUUID(),id:company.id,name:"Overwrite",country:"AU",currency:"AUD"});
  assert.equal(bad.status,422);
  assert.equal((await send(prefix+"workspace/stakeholders",{op:"create",fields:{name:"Payload override",type:"Individual",companyId:"legacy-company"}})).status,422);
  const mcp=await sign("cap-mcp");
@@ -576,7 +576,7 @@ test("true company creation, scoped selection, new book persistence and independ
  assert.equal(JSON.parse((await rpc.json()).result.content[0].text).scenarios.length,0);
  const room=(await (await send(prefix+"workspace/data-rooms",{op:"create",fields:{name:"Owned room"}})).json()).record;
  const path=origin+"/api/captable/v1/"+prefix+"workspace/data-rooms/"+room.id+"/files";
- const saved=await mf.dispatchFetch(path,{method:"POST",headers:{"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/octet-stream","x-file-name":"owned.txt"},body:"owned bytes"});
+ const saved=await mf.dispatchFetch(path,{method:"POST",headers:{"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/octet-stream","x-file-name":"owned.txt","x-request-id":crypto.randomUUID()},body:"owned bytes"});
  assert.equal(saved.status,201);
  const file=await saved.json();
  const bucket=await mf.getR2Bucket("DOCUMENTS");
@@ -585,6 +585,96 @@ test("true company creation, scoped selection, new book persistence and independ
  assert.equal((await mf.dispatchFetch(path+"/"+file.id,{headers:{"cf-access-jwt-assertion":foreign}})).status,404);
  assert.equal((await mf.dispatchFetch(origin+"/api/captable/v1/workspace/data-rooms/"+room.id+"/files/"+file.id,{headers:{"cf-access-jwt-assertion":auth}})).status,404);
  opts.bindings.ALLOW_COMPANY_CREATION="false";await mf.setOptions(opts);
- assert.equal((await send("companies",{op:"create",name:"Disabled",country:"AU",currency:"AUD"})).status,403);
+ assert.equal((await send("companies",{op:"create",requestId:crypto.randomUUID(),name:"Disabled",country:"AU",currency:"AUD"})).status,403);
  assert.equal((await (await send(prefix+"workspace/stakeholders")).json()).records.length,1);
+});
+
+test("company request is actor-scoped, hidden until configured, restartable and exactly replayed",async()=>{
+ const path=await mkdtemp(join(tmpdir(),"captable-company-retry-"));
+ const opts=options("company-retry");opts.bindings.COUNTRY="AU";opts.bindings.ALLOW_COMPANY_CREATION="true";opts.durableObjectsPersist=path;
+ let runner=new Miniflare(opts);
+ const http=(path,data,token=auth)=>runner.dispatchFetch(origin+"/api/captable/v1/"+path,{method:data?"POST":"GET",headers:{"cf-access-jwt-assertion":token,"origin":origin,"content-type":"application/json"},...(data?{body:JSON.stringify(data)}:{})});
+ try{
+  let ns=await runner.getDurableObjectNamespace("BOOKS");
+  let dir=ns.getByName("captable:companies:v1:company-retry");
+  const actor="admin-1",input={op:"create",requestId:crypto.randomUUID(),name:"Retry company",country:"AU",currency:"AUD"};
+  // Model interruption after a real directory transaction, before book setup.
+  const reservation=await dir.directory(actor,input);
+  assert.equal(reservation.ready,false);
+  const id=reservation.company.id;
+  const book=ns.getByName("captable:v1:"+id);
+  // Actual setup rejection on an invalid config must never publish reservation.
+  await assert.rejects(()=>book.configureCompany({...reservation.company,currency:"XXX"}));
+  assert.equal((await (await http("companies")).json()).companies.length,0);
+  assert.equal((await http("company/"+id+"/company")).status,404);
+  await runner.dispose();runner=new Miniflare(opts);
+  // Concurrent exact HTTP retries after restart configure same book and both
+  // return the one immutable UUID, never deduplicate by name.
+  const retry=await Promise.all([http("companies",input),http("companies",input)]);
+  assert.deepEqual(retry.map(r=>r.status),[201,201]);
+  const pair=await Promise.all(retry.map(r=>r.json()));
+  assert.deepEqual(pair.map(r=>r.company.id),[id,id]);
+  // Lost response after commit: ignore one response, retry the original ID.
+  await http("companies",input);
+  assert.equal((await (await http("companies",input)).json()).company.id,id);
+  assert.equal((await (await http("companies")).json()).companies.length,1);
+  assert.equal((await http("companies",{...input,name:"Different"})).status,409);
+  const second=(await (await http("companies",{...input,requestId:crypto.randomUUID()})).json()).company;
+  assert.notEqual(second.id,id);
+  assert.equal((await (await http("companies")).json()).companies.length,2);
+  const foreign=await sign("cap",email,"5m","other-owner");
+  const theirs=(await (await http("companies",input,foreign)).json()).company;
+  assert.notEqual(theirs.id,id);
+  assert.deepEqual((await (await http("companies",null,foreign)).json()).companies.map(c=>c.id),[theirs.id]);
+  assert.equal((await http("company/"+id+"/company",null,foreign)).status,404);
+ }finally{await runner.dispose();await rm(path,{recursive:true,force:true})}
+});
+
+test("R2 interrupted uploads are invisible until atomic receipt; same retry recovers bytes and audit across restart",async()=>{
+ const path=await mkdtemp(join(tmpdir(),"captable-files-retry-"));
+ const opts=options("document-retry");opts.bindings.COUNTRY="AU";opts.durableObjectsPersist=join(path,"do");opts.r2Persist=join(path,"r2");opts.r2Buckets=["DOCUMENTS"];
+ let runner=new Miniflare(opts);
+ const api=origin+"/api/captable/v1/";
+ const headers={"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/json"};
+ const get=(p,token=auth)=>runner.dispatchFetch(api+p,{headers:{"cf-access-jwt-assertion":token}});
+ try{
+  const r=await runner.dispatchFetch(api+"workspace/data-rooms",{method:"POST",headers,body:JSON.stringify({op:"create",fields:{name:"Interrupted room"}})});
+  const room=(await r.json()).record.id, actor="admin-1";
+  const filePath="workspace/data-rooms/"+room+"/files",data=new TextEncoder().encode("immutable fixture");
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),b=>b.toString(16).padStart(2,"0")).join("");
+  const requestId=crypto.randomUUID(),name="fixture.txt",details={requestId,name,digest,size:data.length};
+  let ns=await runner.getDurableObjectNamespace("BOOKS"),book=ns.getByName("captable:v1:document-retry");
+  const reservation=await book.documentRecords(actor,room,{op:"reserve",...details});
+  const id=reservation.file.id,key="captable/v1/document-retry/rooms/"+room+"/"+id;
+  let bucket=await runner.getR2Bucket("DOCUMENTS");
+  await bucket.put(key,data,{customMetadata:{name,sha256:digest}});
+  // After actual R2 PUT but before metadata/audit commit, a guessed URL and
+  // list both refuse visibility, even with valid bytes and custom metadata.
+  assert.deepEqual((await (await get(filePath)).json()).files,[]);
+  assert.equal((await get(filePath+"/"+id)).status,404);
+  const fake=crypto.randomUUID();await bucket.put("captable/v1/document-retry/rooms/"+room+"/"+fake,data,{customMetadata:{name,sha256:digest}});
+  assert.equal((await get(filePath+"/"+fake)).status,404);
+  assert.equal((await (await get("workspace/audits")).json()).events.filter(e=>e.action==="file_uploaded").length,0);
+  await runner.dispose();runner=new Miniflare(opts);
+  const upload=(id=requestId,body=data,filename=name)=>runner.dispatchFetch(api+filePath,{method:"POST",headers:{"cf-access-jwt-assertion":auth,"origin":origin,"content-type":"application/octet-stream","x-file-name":filename,"x-request-id":id},body});
+  const retries=await Promise.all([upload(),upload()]);
+  assert.deepEqual(retries.map(r=>r.status),[201,201]);
+  assert.deepEqual((await Promise.all(retries.map(r=>r.json()))).map(f=>f.id),[id,id]);
+  assert.equal((await upload(requestId,new TextEncoder().encode("changed fixture"))).status,409);
+  assert.equal((await upload(requestId,data,"different.txt")).status,409);
+  await upload(); // lost response, no new receipt
+  const files=(await (await get(filePath)).json()).files;
+  assert.equal(files.length,1);assert.equal(files[0].id,id);assert.equal(files[0].sha256,digest);
+  assert.equal((await (await get("workspace/audits")).json()).events.filter(e=>e.action==="file_uploaded").length,1);
+  assert.equal(await (await get(filePath+"/"+id)).text(),"immutable fixture");
+  // Tamper bytes while spoofing the original checksum metadata and same size.
+  // The API checks exact data, not R2 metadata, and never overwrites/deletes.
+  bucket=await runner.getR2Bucket("DOCUMENTS");const changed=new Uint8Array(data);changed[0]^=1;
+  await bucket.put(key,changed,{customMetadata:{name,sha256:digest}});
+  assert.equal((await get(filePath+"/"+id)).status,503);
+  assert.equal((await upload()).status,503);
+  assert.deepEqual(new Uint8Array(await(await bucket.get(key)).arrayBuffer()),changed);
+  assert.equal((await (await get("workspace/audits")).json()).events.filter(e=>e.action==="file_uploaded").length,1);
+  assert.equal((await get(filePath+"/"+id,"")).status,403);
+ }finally{await runner.dispose();await rm(path,{recursive:true,force:true})}
 });

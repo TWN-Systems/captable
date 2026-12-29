@@ -12,12 +12,21 @@ test("all identified dashboard routes render with a signed browser session and a
  const mf=new Miniflare({modules:[{type:"ESModule",path:"build/worker.mjs"},{type:"CompiledWasm",path:"build/captable_edge_bg.wasm"}],compatibilityDate:"2026-08-01",bindings:{COMPANY_ID:"browser-qa",COMPANY_NAME:"Synthetic company",CURRENCY:"AUD",COUNTRY:"AU",MODE:"live",ALLOW_COMPANY_CREATION:"true",CAPTABLE_HOST:"cap.example.org",CAPTABLE_ADMINS:email,ACCESS_AUD:"cap",MCP_AUD:"cap-mcp",ACCESS_ISSUER:issuer},durableObjects:{BOOKS:{className:"CompanyBook",useSQLite:true}},r2Buckets:["DOCUMENTS"],outboundService:req=>{assert.equal(req.url,issuer+"/cdn-cgi/access/certs");return Response.json({keys:[key]})}});
  let browser; try{browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});}catch(e){await mf.dispose();throw e;}
  const page=await browser.newPage({viewport:{width:1280,height:900}});
+ let dropCreate=false,dropFile=false;const companyIds=[],fileIds=[];
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",async route=>{
    const r=route.request();if(!r.url().startsWith(origin+"/"))return route.abort();
    const headers={...(await r.allHeaders()),"cf-access-jwt-assertion":token};
    const body=r.postDataBuffer();
    const res=await mf.dispatchFetch(r.url(),{method:r.method(),headers,...(body?{body}:{})});
+   if(r.method()==="POST"&&r.url().endsWith("/companies")){
+    companyIds.push(JSON.parse(body.toString()).requestId);
+    if(dropCreate){dropCreate=false;assert.equal(res.status,201);await res.arrayBuffer();return route.abort("failed");}
+   }
+   if(r.method()==="POST"&&r.url().endsWith("/files")){
+    fileIds.push(headers["x-request-id"]);
+    if(dropFile){dropFile=false;assert.equal(res.status,201);await res.arrayBuffer();return route.abort("failed");}
+   }
    await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});
  });
  const routes=[
@@ -47,9 +56,16 @@ test("all identified dashboard routes render with a signed browser session and a
   await page.getByRole("cell",{name:"Stakeholders",exact:true}).waitFor({timeout:7000});
   await page.goto(origin+"/company/new");
   await page.getByLabel("Legal company name").fill("Browser-created private company");
+  dropCreate=true;
   await page.getByRole("button",{name:"Create private company workspace"}).click();
+  await page.getByRole("alert").waitFor({timeout:7000});
+  await page.reload();
+  await page.getByRole("button",{name:"Retry company request"}).click();
   await page.waitForURL(/\/company\/[0-9a-f-]{36}$/,{timeout:7000});
   const created=page.url().split("/").pop();
+  assert.equal(companyIds.length,2);assert.equal(companyIds[0],companyIds[1]);
+  const directory=await mf.dispatchFetch(origin+"/api/captable/v1/companies",{headers:{"cf-access-jwt-assertion":token}});
+  assert.equal((await directory.json()).companies.length,1);
   await page.goto(origin+"/company/"+created+"/stakeholders");
   await page.getByRole("heading",{name:"Stakeholders",exact:true}).waitFor();
   assert.equal(await page.getByText("Synthetic UI recipient",{exact:true}).count(),0);
@@ -60,6 +76,22 @@ test("all identified dashboard routes render with a signed browser session and a
   await page.waitForURL(origin+"/company/"+created+"/stakeholders",{timeout:7000});
   await page.getByRole("heading",{name:"Stakeholders",exact:true}).waitFor();
   assert.equal(await page.getByText("Synthetic UI recipient",{exact:true}).count(),0);
+  await page.goto(origin+"/company/"+created+"/documents/data-rooms");
+  await page.getByRole("button",{name:"Add data room"}).click();
+  await page.locator("#field-name").fill("Browser retry room");
+  await page.getByRole("button",{name:"Save record"}).click();
+  const fixture={name:"retry.txt",mimeType:"text/plain",buffer:Buffer.from("recoverable upload")};
+  await page.locator('input[type="file"]').setInputFiles(fixture);
+  dropFile=true;
+  await page.getByRole("button",{name:"Upload privately"}).click();
+  await page.getByRole("alert").waitFor({timeout:7000});
+  await page.reload();
+  await page.getByText("Pending upload: retry.txt. Re-select the exact file to retry.").waitFor({timeout:7000});
+  await page.locator('input[type="file"]').setInputFiles(fixture);
+  await page.getByRole("button",{name:"Retry private upload"}).click();
+  await page.getByRole("link",{name:"retry.txt",exact:true}).waitFor({timeout:7000});
+  assert.equal(await page.getByRole("link",{name:"retry.txt",exact:true}).count(),1);
+  assert.equal(fileIds.length,2);assert.equal(fileIds[0],fileIds[1]);
   await page.goto(origin+"/company/"+created+"/settings/team");
   await page.getByText(/Verified owner/).waitFor({timeout:7000});
   await page.goto(origin+"/company/"+created+"/au-esop");

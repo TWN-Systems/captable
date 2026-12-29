@@ -54,17 +54,49 @@ export function SettingsPage({kind,company}) {
 }
 
 
+// Each pending intent is held in sessionStorage before any network request.
+// A reload or lost response preserves the exact ID; the user may explicitly
+// start a different intent. No file bytes are stored in browser storage.
+function readPending(key){try{return JSON.parse(sessionStorage.getItem(key)||"null")}catch{return null}}
+function savePending(key,value){
+ try{sessionStorage.setItem(key,JSON.stringify(value));if(sessionStorage.getItem(key)!==JSON.stringify(value))throw Error()}
+ catch{throw Error("Cannot safely persist request ID. Enable session storage before saving.")}
+}
+function clearPending(key){try{sessionStorage.removeItem(key)}catch{}}
+const fileDigest=async f=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await f.arrayBuffer())),b=>b.toString(16).padStart(2,"0")).join("");
+function availableScope(company){if(!company.clientScope)throw Error("Verified session scope unavailable; sign in again");return company.clientScope;}
 function RoomFiles({company,rooms}){
  const [room,setRoom]=useState(rooms[0]?.id||""),[file,setFile]=useState(null),[error,setError]=useState("");
  const qc=useQueryClient(),key=["room-files",room];
+ const storageKey="captable-file:v1:"+company.clientScope+":"+companyPrefix()+":"+room;
+ const [pending,setPending]=useState(()=>readPending(storageKey));
+ useEffect(()=>{setPending(readPending(storageKey));setFile(null);setError("")},[storageKey]);
  const q=useQuery({queryKey:key,queryFn:()=>request("workspace/data-rooms/"+room+"/files"),enabled:company.documentStorageConfigured&&Boolean(room)});
- const upload=useMutation({mutationFn:async()=>{const res=await fetch(apiPrefix()+"workspace/data-rooms/"+room+"/files",{method:"POST",headers:{"Content-Type":"application/octet-stream","X-File-Name":encodeURIComponent(file.name)},body:file,redirect:"error"});const value=await res.json();if(!res.ok)throw Error(value.error);return value;},onSuccess:()=>{qc.invalidateQueries({queryKey:key});setFile(null);setError("")},onError:e=>setError(e.message)});
- return <section className="rounded-lg border p-4 space-y-3"><h2 className="font-semibold">Private room documents</h2>{!company.documentStorageConfigured?<p className="text-sm text-muted-foreground">Private R2 storage is not connected. Data-room metadata is available; file upload and download await the storage binding.</p>:<><label className="block text-sm">Room<select className={fieldClass} value={room} onChange={e=>setRoom(e.target.value)}>{rooms.map(r=><option key={r.id} value={r.id}>{title(r)}</option>)}</select></label><label className="block text-sm">File (max 5 MiB)<input type="file" className={fieldClass} onChange={e=>setFile(e.target.files[0])}/></label><button className={primaryClass} disabled={!file||upload.isPending} onClick={()=>upload.mutate()}>Upload privately</button>{error&&<p role="alert">{error}</p>}{q.error&&<p role="alert">{q.error.message}</p>}{q.data?.files.map(f=><p key={f.id} className="border-t pt-2"><a className="underline" href={apiPrefix()+"workspace/data-rooms/"+room+"/files/"+f.id}>{f.name}</a> · {f.size} bytes</p>)}</>}</section>
+ const upload=useMutation({mutationFn:async()=>{
+  availableScope(company);
+  if(!file||file.size<1||file.size>5*1024*1024)throw Error("Select a file between 1 byte and 5 MiB");
+  const digest=await fileDigest(file);
+  let intent=readPending(storageKey);
+  if(intent&&(intent.name!==file.name||intent.size!==file.size||intent.digest!==digest))throw Error("Retry with the same file, or deliberately start a different upload.");
+  if(!intent){intent={requestId:crypto.randomUUID(),name:file.name,size:file.size,digest};savePending(storageKey,intent);setPending(intent);}
+  const res=await fetch(apiPrefix()+"workspace/data-rooms/"+room+"/files",{method:"POST",headers:{"Content-Type":"application/octet-stream","X-File-Name":encodeURIComponent(file.name),"X-Request-ID":intent.requestId},body:file,redirect:"error"});
+  const value=await res.json();if(!res.ok)throw Error(value.error);return value;
+ },onSuccess:()=>{clearPending(storageKey);setPending(null);qc.invalidateQueries({queryKey:key});setFile(null);setError("")},onError:e=>setError(e.message)});
+ const fresh=()=>{clearPending(storageKey);setPending(null);setFile(null);setError("")};
+ return <section className="rounded-lg border p-4 space-y-3"><h2 className="font-semibold">Private room documents</h2>{!company.documentStorageConfigured?<p className="text-sm text-muted-foreground">Private R2 storage is not connected. Data-room metadata is available; file upload and download await the storage binding.</p>:<><label className="block text-sm">Room<select className={fieldClass} value={room} disabled={upload.isPending} onChange={e=>setRoom(e.target.value)}>{rooms.map(r=><option key={r.id} value={r.id}>{title(r)}</option>)}</select></label>{pending&&<div className="rounded border p-3"><p>Pending upload: {pending.name}. Re-select the exact file to retry.</p><button type="button" className={buttonClass} disabled={upload.isPending} onClick={fresh}>Start a different upload (may add another file)</button></div>}<label className="block text-sm">File (max 5 MiB)<input type="file" className={fieldClass} disabled={upload.isPending} onChange={e=>setFile(e.target.files[0])}/></label><button className={primaryClass} disabled={!file||upload.isPending} onClick={()=>upload.mutate()}>{pending?"Retry private upload":"Upload privately"}</button>{error&&<p role="alert">{error}</p>}{q.error&&<p role="alert">{q.error.message}</p>}{q.data?.files.map(f=><p key={f.id} className="border-t pt-2"><a className="underline" href={apiPrefix()+"workspace/data-rooms/"+room+"/files/"+f.id}>{f.name}</a> · {f.size} bytes</p>)}</>}</section>
 }
 
-
-export function NewCompany(){
- const q=useQuery({queryKey:["companies"],queryFn:()=>request("companies")}),[name,setName]=useState(""),[country,setCountry]=useState("AU"),[currency,setCurrency]=useState("AUD");
- const create=useMutation({mutationFn:()=>request("companies",{op:"create",name,country,currency}),onSuccess:r=>location.assign("/company/"+r.company.id)});
- return <section className="space-y-4 max-w-2xl">{heading("New company workspace","Create a separate private workspace for a legal company. Your verified account becomes its sole owner.")}{q.error?<p role="alert">{q.error.message}</p>:!q.data?<p>Loading company workspaces…</p>:<><div className="rounded border p-4"><h2 className="font-medium">Your company workspaces</h2>{q.data.companies.length?q.data.companies.map(c=><p key={c.id}><a className="underline" href={"/company/"+c.id}>{c.name}</a> · {c.country} · {c.currency}</p>):<p>No additional company workspaces.</p>}</div>{q.data.creationEnabled?<form className="rounded border p-4 space-y-3" onSubmit={e=>{e.preventDefault();create.mutate()}}><label className="block">Legal company name<input required className={fieldClass} value={name} maxLength="160" onChange={e=>setName(e.target.value)}/></label><label className="block">Country code<input required pattern="[A-Z]{2}" className={fieldClass} value={country} onChange={e=>setCountry(e.target.value.toUpperCase())}/></label><label className="block">Currency code<select required className={fieldClass} value={currency} onChange={e=>setCurrency(e.target.value)}><option>AUD</option><option>USD</option></select></label><button className={primaryClass} disabled={create.isPending}>Create private company workspace</button>{create.error&&<p role="alert">{create.error.message}</p>}</form>:<p className="rounded border p-4">Creation is disabled for this deployment. Existing workspaces remain accessible to their owners.</p>}</>}</section>
+export function NewCompany({company}){
+ const q=useQuery({queryKey:["companies"],queryFn:()=>request("companies")});
+ const key="captable-company-create:v1:"+company.clientScope;
+ const [pending,setPending]=useState(()=>readPending(key));
+ const [name,setName]=useState(pending?.name||""),[country,setCountry]=useState(pending?.country||"AU"),[currency,setCurrency]=useState(pending?.currency||"AUD");
+ const create=useMutation({mutationFn:async()=>{
+   availableScope(company);
+   let intent=readPending(key);
+   if(!intent){intent={requestId:crypto.randomUUID(),name,country,currency};savePending(key,intent);setPending(intent);}
+   return request("companies",{op:"create",...intent});
+ },onSuccess:r=>{clearPending(key);setPending(null);location.assign("/company/"+r.company.id)}});
+ const fresh=()=>{clearPending(key);setPending(null);setName("");setCountry("AU");setCurrency("AUD");create.reset()};
+ return <section className="space-y-4 max-w-2xl">{heading("New company workspace","Create a separate private workspace for a legal company. Your verified account becomes its sole owner.")}{q.error?<p role="alert">{q.error.message}</p>:!q.data?<p>Loading company workspaces…</p>:<><div className="rounded border p-4"><h2 className="font-medium">Your company workspaces</h2>{q.data.companies.length?q.data.companies.map(c=><p key={c.id}><a className="underline" href={"/company/"+c.id}>{c.name}</a> · {c.country} · {c.currency}</p>):<p>No additional company workspaces.</p>}</div>{q.data.creationEnabled?<form className="rounded border p-4 space-y-3" onSubmit={e=>{e.preventDefault();create.mutate()}}>{pending&&<div className="rounded border p-3"><p>A company request is pending confirmation. Retry the same request to recover its workspace.</p><button type="button" className={buttonClass} disabled={create.isPending} onClick={fresh}>Start a different request (may create another company)</button></div>}<label className="block">Legal company name<input required disabled={Boolean(pending)} className={fieldClass} value={name} maxLength="160" onChange={e=>setName(e.target.value)}/></label><label className="block">Country code<input required disabled={Boolean(pending)} pattern="[A-Z]{2}" className={fieldClass} value={country} onChange={e=>setCountry(e.target.value.toUpperCase())}/></label><label className="block">Currency code<select required disabled={Boolean(pending)} className={fieldClass} value={currency} onChange={e=>setCurrency(e.target.value)}><option>AUD</option><option>USD</option></select></label><button className={primaryClass} disabled={create.isPending}>{pending?"Retry company request":"Create private company workspace"}</button>{create.error&&<p role="alert">{create.error.message}</p>}</form>:<p className="rounded border p-4">Creation is disabled for this deployment. Existing workspaces remain accessible to their owners.</p>}</>}</section>
 }

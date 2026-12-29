@@ -1,6 +1,6 @@
-import { directory } from "./companies.mjs";
+import { directory,validCompanyConfig } from "./companies.mjs";
 import { serveDocuments } from "./documents.mjs";
-import { workspace, auditFile } from "./workspace.mjs";
+import { workspace, documentRecords } from "./workspace.mjs";
 import { register } from "./register.mjs";
 import { readScenarioRevision } from "./revision.mjs";
 import { draftAudience, draftActor, exclusiveAudience } from "./draft.mjs";
@@ -109,6 +109,7 @@ export class CompanyBook extends DurableObject {
 
   directory(actor, command) { return directory(this.ctx.storage,actor,command); }
   configureCompany(meta) {
+    if(!validCompanyConfig(meta))throw Error("Invalid company configuration");
     const config={COMPANY_ID:meta.id,COMPANY_NAME:meta.name,COUNTRY:meta.country,CURRENCY:meta.currency,MODE:"live"};
     const store=this.ctx.storage;
     return store.transactionSync(()=>{
@@ -223,7 +224,7 @@ export class CompanyBook extends DurableObject {
     });
   }
 
-  fileAudit(actor,room,file) { return auditFile(this.ctx.storage,actor,room,file); }
+  documentRecords(actor,room,command) { return documentRecords(this.ctx.storage,actor,room,command); }
   workspace(actor, kind, command) {
     const result=workspace(this.ctx.storage,this.companyEnv(),actor,kind,command);
     if(kind==="reports"&&!command&&!result.error){
@@ -377,10 +378,18 @@ async function handle(req, env) {
     if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
     let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
     if(input?.op!=="create")return fail(400,"Invalid company command");
-    const meta=await directoryBook().directory(actor,input);
-    if(!meta||meta.error)return fail(meta?.status||422,meta?.error||"Invalid company request");
-    await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
-    return reply({company:meta},201);
+    const reservation=await directoryBook().directory(actor,input);
+    if(!reservation||reservation.error)return fail(reservation?.status||422,reservation?.error||"Invalid company request");
+    const meta=reservation.company;
+    // Configure is an idempotent immutable operation. A failed response or
+    // interrupted setup leaves the reservation hidden until the exact retry
+    // configures the same book and commits readiness.
+    try{
+      await env.BOOKS.getByName("captable:v1:"+meta.id).configureCompany(meta);
+      const completed=await directoryBook().directory(actor,{op:"ready",requestId:input.requestId,companyId:meta.id});
+      if(completed.error)return fail(completed.status,completed.error);
+      return reply({company:completed.company},201);
+    }catch{return fail(503,"Company setup interrupted; retry the same request");}
   }
   if(companyApi){
     if(env.MODE!=="live")return fail(404,"Company not found");
@@ -439,6 +448,7 @@ async function handle(req, env) {
       return reply({
         live,
         email,
+        clientScope:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(actor))),b=>b.toString(16).padStart(2,"0")).join(""),
         name: env.COMPANY_NAME,
         currency: env.CURRENCY,
         country: env.COUNTRY,
