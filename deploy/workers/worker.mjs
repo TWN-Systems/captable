@@ -1,3 +1,4 @@
+import {workspaceMcpModes,workspaceMcpConfig,workspaceMcpGrant,workspaceMcpAllowed,workspaceMcpDraft,serveWorkspaceMcp} from "./mcp-workspace.mjs";
 import { directory,validCompanyConfig } from "./companies.mjs";
 import { serveDocuments } from "./documents.mjs";
 import { workspace, documentRecords } from "./workspace.mjs";
@@ -224,6 +225,9 @@ export class CompanyBook extends DurableObject {
     });
   }
 
+  workspaceMcpGrant(actor,command=null) { return workspaceMcpGrant(this.ctx.storage,this.companyEnv(),actor,command); }
+  workspaceMcpAllowed(actor,mode) { return workspaceMcpAllowed(this.ctx.storage,this.companyEnv(),actor,mode); }
+  workspaceMcpDraft(actor,args) { return workspaceMcpDraft(this.ctx.storage,this.companyEnv(),actor,args); }
   documentRecords(actor,room,command) { return documentRecords(this.ctx.storage,actor,room,command); }
   workspace(actor, kind, command) {
     const result=workspace(this.ctx.storage,this.companyEnv(),actor,kind,command);
@@ -344,6 +348,24 @@ async function body(req) {
 }
 
 async function handle(req, env) {
+  const scopedMode=Object.hasOwn(workspaceMcpModes,new URL(req.url).pathname)?workspaceMcpModes[new URL(req.url).pathname]:null;
+  if(scopedMode){
+    const config=workspaceMcpConfig(env);
+    if(!config?.[scopedMode])return fail(403,"Scoped Access capability is not configured");
+    const identity=await principal(req,{...env,ACCESS_AUD:config[scopedMode]}).catch(()=>null);
+    if(!identity)return fail(403,"Forbidden");
+    const resolve=async (id,actor)=>{
+      if(actor!==identity.actor)return null;
+      if(id===env.COMPANY_ID)return {book:env.BOOKS.getByName("captable:v1:"+id,{locationHint:"oc"}),env};
+      const directory=env.BOOKS.getByName("captable:companies:v1:"+env.COMPANY_ID);
+      const meta=await directory.directory(actor,{op:"get",id});
+      if(!meta||meta.role!=="owner")return null;
+      const scoped=env.BOOKS.getByName("captable:v1:"+meta.id,{locationHint:"oc"});
+      await scoped.configureCompany(meta);
+      return {book:scoped,env:{...env,COMPANY_ID:meta.id,COMPANY_NAME:meta.name,CURRENCY:meta.currency,COUNTRY:meta.country}};
+    };
+    return serveWorkspaceMcp(req,body,scopedMode,identity,resolve);
+  }
   const mcp = new URL(req.url).pathname === "/mcp";
   // A misconfigured shared audience would let a browser or MCP caller
   // cross the financial operation boundary. Fail closed before opening a book.
@@ -407,6 +429,16 @@ async function handle(req, env) {
   const documentMatch=url.pathname.match(/^\/api\/captable\/v1\/workspace\/data-rooms\/([0-9a-f-]{36})\/files(?:\/([0-9a-f-]{36}))?$/);
   if(documentMatch) return serveDocuments(req,env,actor,book,documentMatch);
   const root = "/api/captable/v1";
+  if(url.pathname===root+"/developer"){
+    if(env.MODE!=="live"||(companyApi&&env.MEMBER_ROLE!=="owner"))return fail(403,"Forbidden");
+    if(req.method==="GET")return reply(await book().workspaceMcpGrant(actor,null));
+    if(req.method!=="POST")return fail(405,"Method not allowed");
+    if(req.headers.get("origin")!==url.origin||req.headers.get("content-type")?.split(";")[0]!=="application/json")return fail(403,"Forbidden");
+    let input;try{input=await body(req)}catch(e){return e instanceof Response?e:fail(400,"Invalid JSON")}
+    if(input===null)return fail(422,"Missing grant command");
+    const result=await book().workspaceMcpGrant(actor,input);
+    return result.error?fail(result.status,result.error):reply(result);
+  }
   const match = url.pathname.match(
     /^\/api\/captable\/v1\/scenarios\/([A-Za-z0-9_-]{1,100})$/,
   );

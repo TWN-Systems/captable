@@ -1,3 +1,4 @@
+import Developer from "./developer.jsx";
 import { Module, ReportPage, AuditPage, SettingsPage, NewCompany } from "./workspace.jsx";
 import { RecordsPanel } from "@/components/records/records-actions";
 import { createRoot } from "react-dom/client";
@@ -26,6 +27,7 @@ function Content({ data }) {
     return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
   if (route === "au-esop") return <AuEsop />;
   if (route === "new") return <NewCompany company={data}/>;
+  if (route === "settings/developer") return <Developer company={data}/>;
   if (route === "reports") return <ReportPage company={data}/>;
   if (route === "audits") return <AuditPage/>;
   if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;
