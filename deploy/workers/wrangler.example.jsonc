@@ -7,7 +7,7 @@
   "compatibility_date":"2026-08-01",
   "workers_dev":false,
   "preview_urls":false,
-  "vars":{"ACCESS_ISSUER":"","ACCESS_AUD":"","CAPTABLE_HOST":"","CAPTABLE_ADMINS":"","COMPANY_ID":"","MODE":"preview","COMPANY_NAME":"","CURRENCY":"AUD","COUNTRY":"AU","MCP_AUD":"","MCP_DRAFT_ENABLED":"false","MCP_DRAFT_AUD":"","MCP_DRAFT_SUBJECTS":"","ALLOW_COMPANY_CREATION":"false","SECURITIES_REGISTER_WRITES":"false","FUNDRAISING_REGISTER_WRITES":"false","MCP_WORKSPACE_ENABLED":"false","MCP_WORKSPACE_READ_AUD":"","MCP_WORKSPACE_DRAFT_AUD":"","BILLING_ENABLED":"false","BILLING_LIVE_ENABLED":"false","BANK_ACCOUNTS_ENABLED":"false","BANK_ACCOUNTS_LIVE_ENABLED":"false"},
+  "vars":{"ACCESS_ISSUER":"","ACCESS_AUD":"","CAPTABLE_HOST":"","CAPTABLE_ADMINS":"","COMPANY_ID":"","MODE":"preview","COMPANY_NAME":"","CURRENCY":"AUD","COUNTRY":"AU","MCP_AUD":"","MCP_DRAFT_ENABLED":"false","MCP_DRAFT_AUD":"","MCP_DRAFT_SUBJECTS":"","ALLOW_COMPANY_CREATION":"false","SECURITIES_REGISTER_WRITES":"false","FUNDRAISING_REGISTER_WRITES":"false","MCP_WORKSPACE_ENABLED":"false","MCP_WORKSPACE_READ_AUD":"","MCP_WORKSPACE_DRAFT_AUD":"","BILLING_ENABLED":"false","BILLING_LIVE_ENABLED":"false","BANK_ACCOUNTS_ENABLED":"false","BANK_ACCOUNTS_LIVE_ENABLED":"false","QA_WIDGET_ENABLED":"false","QA_ENABLED":"false","QA_RELEASE":""},
   "durable_objects":{"bindings":[{"name":"BOOKS","class_name":"CompanyBook"}]},
   "migrations":[{"tag":"v1","new_sqlite_classes":["CompanyBook"]}]
 }

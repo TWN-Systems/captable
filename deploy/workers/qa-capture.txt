@@ -1,0 +1,53 @@
+// Adapted from private TWN-Systems/bugdrop@e1c22f8b85f77d0ee8a60dc5f00fa298d0978f2a, session-authenticated CapTable integration.
+(() => {
+ const config=document.currentScript?.dataset;
+ if(!config||document.querySelector('#bugdrop-qa-capture'))return;
+ const endpoint=config.upload;
+ const companyPath=()=>location.pathname.match(/^\/company\/([0-9a-f-]{36})(?:\/|$)/)?.[1]||null;
+ const atCompany=id=>id?'/api/captable/v1/company/'+id+'/qa-evidence':endpoint;
+ if(endpoint&&(!endpoint.startsWith('/')||endpoint.startsWith('//')||new URL(endpoint,location.origin).origin!==location.origin))return;
+ const host=document.createElement('aside');host.id='bugdrop-qa-capture';document.body.append(host);
+ const root=host.attachShadow({mode:'open'});
+ root.innerHTML=`<style>:host{position:fixed;right:16px;bottom:18px;z-index:2147483646;font:14px system-ui;color:CanvasText;color-scheme:light dark}button{cursor:pointer;font:inherit;padding:9px 12px;border-radius:8px;border:1px solid GrayText;background:Canvas;color:CanvasText} button:disabled{opacity:.5}section{width:min(380px,88vw);padding:16px;background:Canvas;border:1px solid GrayText;border-radius:12px;box-shadow:0 4px 30px #0005}textarea{width:95%;font:inherit;height:64px}img,video{width:100%;max-height:250px;object-fit:contain}p{font-size:12px}header{display:flex;justify-content:space-between;align-items:center}[hidden]{display:none!important}</style><button id="open">Report feedback</button><section hidden id="panel" role="dialog" aria-label="Report feedback"><header><strong>Show us what happened</strong><button id="close" aria-label="Close">×</button></header><p>Select a tab, window or screen. Capture stays in your browser until you download or explicitly submit it. Audio is off.</p><button id="attach">Attach Cubicle capture</button><input id="file" type="file" accept="image/png,video/webm" hidden> <button id="shot">Screenshot</button> <button id="record">Record clip</button> <button id="stop" hidden>Stop</button><p id="status" role="status"></p><img id="image" hidden alt="Selected screenshot"><video id="clip" hidden controls playsinline></video><label>What went wrong?<textarea id="note" maxlength="300" placeholder="Expected vs observed"></textarea></label><label><input id="path" type="checkbox"> Include page path (never query or fragment)</label><p><label><input id="review" type="checkbox"> I reviewed the capture and removed sensitive information.</label></p><button id="download" disabled>Save locally</button> <button id="submit" disabled hidden>Send private report</button> <a id="reports" hidden>Review private reports</a></section>`;
+ const el=id=>root.getElementById(id), status=s=>{el('status').textContent=s;};
+ let media, recorder, timer, blob, mime, id, objectURL, context, busy=false, closed=false, generation=0, saving=false, captureCompany, capturedRoute, privateEnabled=false;
+ const limit=16*1024*1024, stopTracks=()=>{if(media){media.getTracks().forEach(t=>t.stop());media=null;}};
+ const stop=()=>{clearTimeout(timer);if(recorder&&recorder.state!=='inactive')recorder.stop();stopTracks();el('stop').hidden=true;};
+ function enable(){el('download').disabled=!blob||saving;el('submit').disabled=!blob||saving||!el('review').checked||!el('note').value.trim();el('submit').hidden=!endpoint||!privateEnabled;}
+ function clear(){if(objectURL)URL.revokeObjectURL(objectURL);objectURL=null;blob=null;id=null;context=null;el('image').hidden=el('clip').hidden=true;el('image').removeAttribute('src');el('clip').removeAttribute('src');el('review').checked=false;enable();}
+ function finish(value,type){if(closed)return;clear();if(value.size>limit){status('Capture exceeds 16 MiB; record a shorter clip.');return;}blob=value;mime=type;id=crypto.randomUUID();objectURL=URL.createObjectURL(value);const preview=el(type==='image/png'?'image':'clip');preview.src=objectURL;preview.hidden=false;status('Review your capture before sending.');enable();}
+ async function capture(video){if(busy||saving)return;const active=++generation;busy=true;clear();captureCompany=companyPath();capturedRoute=location.origin+location.pathname;status('Choose what to share…');el('shot').disabled=el('record').disabled=true;try{
+ if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture unavailable');
+ const chosen=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:video?10:1},audio:false});
+ if(closed||active!==generation){chosen.getTracks().forEach(t=>t.stop());return;}media=chosen;
+ if(!video){const v=document.createElement('video');v.srcObject=media;v.muted=true;await v.play();if(active!==generation)return;const canvas=document.createElement('canvas');canvas.width=v.videoWidth;canvas.height=v.videoHeight;if(!canvas.width||!canvas.height)throw Error('No frame');canvas.getContext('2d').drawImage(v,0,0);const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));if(image&&active===generation)finish(image,'image/png');stopTracks();return;}
+ if(!MediaRecorder.isTypeSupported('video/webm'))throw Error('WebM unsupported');
+ const chunks=[];let total=0;const instance=new MediaRecorder(media,{mimeType:'video/webm',videoBitsPerSecond:1800000});recorder=instance;
+ instance.ondataavailable=e=>{if(e.data.size){total+=e.data.size;if(total<=limit)chunks.push(e.data);else stop();}};
+ instance.onstop=()=>{if(recorder===instance){recorder=null;busy=false;el('shot').disabled=el('record').disabled=false;stopTracks();}if(active===generation&&!closed){if(total>limit)status('Capture too large; try a shorter clip.');else if(total)finish(new Blob(chunks,{type:'video/webm'}),'video/webm');else status('No frames captured.');}};
+ media.getVideoTracks()[0].addEventListener('ended',()=>{if(active===generation)stop();},{once:true});
+ instance.start(500);el('stop').hidden=false;status('Recording… maximum 60 seconds');timer=setTimeout(stop,60000);
+ }catch{if(active===generation){stopTracks();status('Capture unavailable or cancelled.');}}
+ finally{if(active===generation&&!recorder){busy=false;el('shot').disabled=el('record').disabled=false;}}}
+ el('open').onclick=async()=>{closed=false;el('panel').hidden=false;el('open').hidden=true;privateEnabled=false;el('reports').hidden=true;enable();const selected=companyPath();try{const r=await fetch(atCompany(selected)+'/capability',{cache:'no-store',redirect:'error',credentials:'same-origin'});if(!r.ok)return;const c=await r.json();if(closed||companyPath()!==selected)return;privateEnabled=c.enabled===true;el('reports').hidden=c.canReview!==true;el('reports').href=atCompany(selected)+'/review';enable();if(!privateEnabled)status('Private reporting is paused. Save captures locally.');}catch{status('Private reporting unavailable. Save captures locally.');}};
+ el('close').onclick=()=>{closed=true;generation++;stop();recorder=null;busy=false;el('shot').disabled=el('record').disabled=false;clear();el('panel').hidden=true;el('open').hidden=false;};
+ el('attach').onclick=()=>{if(!busy&&!saving){el('file').value='';el('file').click();}};el('file').onchange=()=>{const file=el('file').files?.[0];if(!file||busy||saving)return;const type=file.type||(/\.png$/i.test(file.name)?'image/png':/\.webm$/i.test(file.name)?'video/webm':'');if(!['image/png','video/webm'].includes(type)||file.size<1||file.size>limit){status('Choose a PNG or WebM capture under 16 MiB.');return;}captureCompany=companyPath();capturedRoute=location.origin+location.pathname;finish(file,type);};
+ el('shot').onclick=()=>capture(false);el('record').onclick=()=>capture(true);el('stop').onclick=stop;el('review').onchange=el('note').oninput=enable;
+ const download=(url,filename)=>{const a=document.createElement('a');a.href=url;a.download=filename;a.click();};
+ el('download').onclick=()=>{if(!blob)return;download(objectURL,'qa-'+id+(mime==='image/png'?'.png':'.webm'));};
+ el('submit').onclick=async()=>{if(!endpoint||!privateEnabled||!blob||saving||!el('review').checked||!el('note').value.trim())return;saving=true;enable();
+ const captured=blob,captureId=id;
+ try{
+ if(companyPath()!==captureCompany||id!==captureId)throw Error('Company changed. Save locally or capture again in the selected company.');
+ const proposed=JSON.stringify({note:el('note').value.trim().replace(/[\r\n\t]/g,' '),page:el('path').checked?capturedRoute:location.origin+'/',release:config.release||''});
+ if(context&&context!==proposed)throw Error('Report changed after an attempt. Re-capture to create a new report.');
+ context=proposed;
+ const encoded=btoa(String.fromCharCode(...new TextEncoder().encode(context)));
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await captured.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
+ const result=await fetch(atCompany(captureCompany),{method:'POST',redirect:'error',credentials:'same-origin',headers:{'content-type':mime,'x-qa-context':encoded,'x-qa-id':captureId,'x-qa-sha256':sha,'x-qa-reviewed':'yes'},body:captured});
+ if(!result.ok)throw Error('Private report not accepted ('+result.status+'). Your capture is still local.');
+ const receipt=await result.json();if(receipt.state!=='private-evidence'||receipt.sha!==sha||!/^([0-9a-f]{64})$/.test(receipt.id)||receipt.size!==captured.size)throw Error('Report receipt not verified.');
+ if(id===captureId){clear();status('Private evidence saved: '+receipt.id.slice(0,12));}
+ }catch(e){if(id===captureId)status(e.message||'Report failed. Capture stays local.');}finally{saving=false;enable();}};
+ enable();
+})();

@@ -188,6 +188,7 @@ export function canAccessRoute(role,method,path){
  if(path==="/notifications"||path==="/settings/profile"||path==="/settings/profile/image")return true;
  if(/^\/signing(?:\/[0-9a-f-]{36}(?:\/(?:document|signed-pdf|pdf-preview))?)?$/.test(path))return true; // assignment/role checks inside signing handler
  if(role==="signer")return false;
+ if(path==="/qa-evidence/capability"&&method==="GET"||path==="/qa-evidence"&&method==="POST")return true;
  if(method==="GET"&&["/settings/company","/settings/company/image"].includes(path))return true;
  if(method==="GET"&&/^\/updates(?:\/[0-9a-f-]{36})?$/.test(path))return true;
  if(method==="GET"&&/^\/document-index(?:\/[0-9a-f-]{36}(?:\/pdf-preview)?|\/rooms\/[0-9a-f-]{36})?$/.test(path))return true;

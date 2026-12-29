@@ -1,3 +1,5 @@
+import {qaRecords,serveQaEvidence} from "./qa-evidence.mjs";
+import qaCapture from "./qa-capture.txt";
 import {fundraisingRegister} from "./fundraising-register.mjs";
 import {companyUpdates,serveCompanyUpdates} from "./company-updates.mjs";
 import { teamRole,teamIdentity,teamOperation,canAccessRoute,serveTeamAccept,serveTeamRoute,isTeamRoute } from "./team.mjs";
@@ -117,6 +119,7 @@ export class CompanyBook extends DurableObject {
       PRIMARY KEY(scenario, version))`);
   }
 
+  qaEvidence(identity,command){return qaRecords(this.ctx.storage,identity,command);}
   fundraisingRegister(actor,command=null){return fundraisingRegister(this.ctx.storage,this.companyEnv(),actor,command);}
   directory(actor, command) { return directory(this.ctx.storage,actor,command); }
   team(base,company,identity,command,admins){return teamOperation(this.ctx.storage,base,company,identity,command,admins);}
@@ -472,6 +475,8 @@ async function handle(req, env) {
     env={...env,MEMBER_ROLE:role};
     if(isTeamRoute(relative)){if(env.MODE!=="live")return fail(423,"Workspace not live");return serveTeamRoute(req,body,relative,directoryBook(),book(),identity,base,env.COMPANY_ID,role,adminEmails,member.grantId||null);}
     const scopedIdentity={...identity,role,grantId:member.grantId||null};
+    if(/^\/qa-evidence(?:\/(?:capability|review|[0-9a-f]{64}))?$/.test(relative)){const stillMember=async()=>{const current=await directoryBook().teamIdentity(base,env.COMPANY_ID,identity);return current?.role===scopedIdentity.role&&(current.grantId||null)===scopedIdentity.grantId;};return serveQaEvidence(req,env,scopedIdentity,book,relative,base,stillMember);}
+
     if(/^\/updates(?:\/[0-9a-f-]{36})?$/.test(relative)){if(env.MODE!=="live")return fail(423,"Workspace not live");return serveCompanyUpdates(req,body,relative,directoryBook(),book(),identity,base,env.COMPANY_ID,adminEmails);}
     if(/^\/signing(?:\/[0-9a-f-]{36}(?:\/(?:document|signed-pdf|pdf-preview))?)?$/.test(relative))return serveSigning(req,env,scopedIdentity,book,url.pathname,body);
     if(/^\/document-index(?:\/[0-9a-f-]{36}(?:\/pdf-preview)?|\/rooms\/[0-9a-f-]{36})?$/.test(relative))return serveDocumentIndex(req,env,scopedIdentity,book,url.pathname);
@@ -538,7 +543,7 @@ async function handle(req, env) {
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy":
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"+(live&&env.QA_WIDGET_ENABLED==="true"?" blob:; media-src blob:":"")+"; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       "Referrer-Policy": "no-referrer",
     };
     const asset = (content, type) =>
@@ -552,9 +557,10 @@ async function handle(req, env) {
       /^\/company(?:\/[a-z0-9-]+)*\/?$/.test(url.pathname)
     )
       return asset(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CapTable · TWN Group</title><link rel="stylesheet" href="/style.css"></head><body data-mode="${live ? "live" : "preview"}"><div id="app"></div><script defer src="/app.js"></script></body></html>`,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CapTable · TWN Group</title><link rel="stylesheet" href="/style.css"></head><body data-mode="${live ? "live" : "preview"}"><div id="app"></div><script defer src="/app.js"></script>${live&&env.QA_WIDGET_ENABLED==="true"?`<script defer src="/qa-capture.js" data-upload="/api/captable/v1/qa-evidence" data-release="${/^[A-Za-z0-9._:+-]{0,80}$/.test(env.QA_RELEASE||"")?(env.QA_RELEASE||""):""}"></script>`:""}</body></html>`,
         "text/html",
       );
+    if (url.pathname === "/qa-capture.js"&&live&&env.QA_WIDGET_ENABLED==="true") return asset(qaCapture, "text/javascript");
     if (url.pathname === "/app.js") return asset(client, "text/javascript");
     if (url.pathname === "/style.css") return asset(style, "text/css");
     if (workspaceMatch) {
