@@ -4,6 +4,7 @@
 // operations are admitted through these endpoints.
 import {uuid} from "./companies.mjs";
 import {workspace} from "./workspace.mjs";
+import {providerSourceSchema,observationFields} from "./provider-evidence.mjs";
 
 export const workspaceMcpModes={"/mcp/workspace":"read","/mcp/workspace-draft":"draft"};
 const fail=(status,error)=>({status,error});
@@ -113,10 +114,13 @@ const reads={
  read_reports:["Read planning report counts and non-identifying ownership summary",company],
  read_audits:["Read selected company's recent workspace audit receipts",{...company,...pagination}],
  read_esop_summary:["Read actual equity plan and grant draft counts, without determining legal eligibility",company],
+ read_provider_evidence:["List provider evidence requests, caller-asserted observations and direct binding readiness; never reads a provider or confers payment authority",{...company,...pagination}],
  read_securities_register:["Read actual securities ledger counts and reconciliation where configured; no recipient or provenance details",company]
 };
 const writes={
  create_workspace_draft:["Create a private internal task or company update draft; no external delivery",{...company,kind:{type:"string",enum:draftKinds},requestId:uuidSchema,evidence:{type:"string",minLength:1,maxLength:1024},fields:{type:"object"}}],
+ request_provider_evidence:["Create a private work referral for an authorised participating agent to retrieve missing company data; no provider call",{...company,source:providerSourceSchema,requestId:uuidSchema}],
+ submit_provider_evidence:["Record a typed, private caller-asserted observation for an active company evidence referral; not ledger or entitlement",{...company,...observationFields}],
  update_workspace_draft:["Edit a draft previously created by this verified actor, using immutable receipt + revision CAS",{...company,kind:{type:"string",enum:draftKinds},requestId:uuidSchema,evidence:{type:"string",minLength:1,maxLength:1024},fields:{type:"object"},id:uuidSchema,expectedRevision:{type:"integer",minimum:1,maximum:Number.MAX_SAFE_INTEGER}}]
 };
 const pageValid=a=>Number.isSafeInteger(a.offset)&&a.offset>=0&&a.offset<=999&&Number.isSafeInteger(a.limit)&&a.limit>=1&&a.limit<=100;
@@ -151,8 +155,10 @@ export async function serveWorkspaceMcp(req,body,mode,identity,resolve,securitie
  const {book,env}=scoped;
  if(mode==="draft"){
    const {companyId,...args}=a;
+   if(name==="request_provider_evidence"||name==="submit_provider_evidence")return respond(await book.providerEvidence(identity.actor,name==="request_provider_evidence"?"request":"observe",args));
    return respond(await book.workspaceMcpDraft(identity.actor,args));
  }
+ if(name==="read_provider_evidence")return respond(await book.providerEvidence(identity.actor,"list",{offset:a.offset,limit:a.limit}));
  if(name==="workspace_status")return respond({companyId:env.COMPANY_ID,name:env.COMPANY_NAME,country:env.COUNTRY,currency:env.CURRENCY,mode:env.MODE});
  if(name==="list_scenarios"){
    const r=await book.list(); return r.error?respond(r):respond({...paginate(r.scenarios,a),comparisonCompatible:r.comparison_compatible});

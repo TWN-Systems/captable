@@ -4,7 +4,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "sh build.sh",
-		"test": "cargo test --locked && npm run build && node --test test.mjs revision.test.mjs draft.test.mjs provenance.test.mjs team.test.mjs esign.test.mjs mcp-workspace.test.mjs billing.test.mjs internal-data.test.mjs esign-pdf.test.mjs",
+		"test": "cargo test --locked && npm run build && node --test test.mjs revision.test.mjs draft.test.mjs provenance.test.mjs team.test.mjs esign.test.mjs mcp-workspace.test.mjs billing.test.mjs internal-data.test.mjs esign-pdf.test.mjs provider-evidence.test.mjs",
 		"test:browser": "node --test browser.test.mjs esign.browser.test.mjs profile.test.mjs updates.test.mjs team.browser.test.mjs fundraising-register.test.mjs cross.test.mjs esign-pdf.browser.test.mjs"
 	},
 	"dependencies": {

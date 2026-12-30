@@ -1,0 +1,42 @@
+import test from "node:test";import assert from "node:assert/strict";import {randomUUID} from "node:crypto";import {createRequire} from "node:module";import {mkdtemp,rm} from "node:fs/promises";import {tmpdir} from "node:os";import {join} from "node:path";
+const require=createRequire(process.env.MINIFLARE_PACKAGE||import.meta.url);
+const {Miniflare,convertV4MiniflareOptions}=require("miniflare");const {buildSync}=require("esbuild");
+const script=buildSync({entryPoints:[join(import.meta.dirname,"provider-evidence-test-worker.mjs")],bundle:true,write:false,platform:"browser",format:"esm",external:["cloudflare:workers"]}).outputFiles[0].text;
+test("actual MCP provider evidence referral, scope, provenance, replay and restart without provider calls",async()=>{
+ const path=await mkdtemp(join(tmpdir(),"provider-evidence-"));const opts={modules:true,script,compatibilityDate:"2026-08-01",bindings:{MODE:"live",CAPTABLE_HOST:"fixture.example",ACCESS_AUD:"browser",MCP_WORKSPACE_ENABLED:"true",MCP_WORKSPACE_READ_AUD:"reader",MCP_WORKSPACE_DRAFT_AUD:"writer"},durableObjects:{BOOKS:{className:"EvidenceTestBook",useSQLite:true}},durableObjectsPersist:path,outboundService:()=>{throw Error("Provider evidence must not call network")}};const open=()=>new Miniflare(convertV4MiniflareOptions?{...convertV4MiniflareOptions(opts),resourcePersistencePath:path,enableDevRegistry:false,telemetry:{enabled:false}}:opts);let mf=open(),n=0;
+ const send=async(actor,route,body,status=200)=>{const res=await mf.dispatchFetch("https://fixture.example"+route,{method:"POST",headers:{"fixture-actor":actor,"content-type":"application/json"},body:JSON.stringify(body)});assert.equal(res.status,status,await res.clone().text());n++;return res.json()};
+ const grant=(actor,company,read,draft,expectedRevision=0)=>send(actor,"/grant/"+company,{requestId:randomUUID(),expectedRevision,read,draft});
+ const rpc=(actor,mode,method,params)=>send(actor,"/mcp/workspace"+(mode==="draft"?"-draft":""),{jsonrpc:"2.0",id:n+1,method,params});
+ const call=async(actor,mode,name,args,failed=false)=>{const r=await rpc(actor,mode,"tools/call",{name,arguments:args});assert.equal(r.result.isError,failed,JSON.stringify(r));return JSON.parse(r.result.content[0].text)};
+ const list=(a,c="one")=>call(a,"read","read_provider_evidence",{companyId:c,offset:0,limit:100});
+ const requestId=randomUUID(),payload={companyId:"one",source:"stripe_billing",requestId};
+ const observation={companyId:"one",requestId:randomUUID(),status:"observed",observedAt:new Date().toISOString(),evidenceRef:"artifact:"+randomUUID(),facts:{environment:"sandbox",customerState:"present",subscriptionCount:2,unpaidInvoiceMinor:"999999999999999999",currency:"AUD"}};
+ try{
+  await call("alice","draft","request_provider_evidence",payload,true);
+  await grant("alice","one",true,true);await grant("bob","one",true,true);await grant("foreign","two",true,true);await grant("reader","one",true,false);
+  const tools=await rpc("alice","draft","tools/list",{});assert.ok(tools.result.tools.some(t=>t.name==="submit_provider_evidence"));
+  const initial=await list("alice");assert.equal(initial.requirements.stripe_billing.directBinding,"not_configured");assert.equal(initial.requirements.opsfold_finance.directBinding,"not_linked");assert.equal(initial.records.length,0);
+  const referral=await call("alice","draft","request_provider_evidence",payload);assert.equal(referral.kind,"request");assert.equal(referral.authority,"none");
+  assert.deepEqual(await call("alice","draft","request_provider_evidence",payload),referral);
+  assert.equal((await call("alice","draft","request_provider_evidence",{...payload,source:"opsfold_finance"},true)).status,409);
+  assert.equal((await call("reader","draft","request_provider_evidence",{...payload,requestId:randomUUID()},true)).status,404);
+  const arg={...observation,requestRecordId:referral.recordId};
+  assert.equal((await call("foreign","draft","submit_provider_evidence",{...arg,companyId:"two"},true)).status,404);
+  assert.equal((await call("bob","draft","submit_provider_evidence",{...arg,evidenceRef:"rk_live_secret"},true)).status,422);
+  assert.equal((await call("bob","draft","submit_provider_evidence",{...arg,facts:{...arg.facts,unpaidInvoiceMinor:42}},true)).status,422);
+  assert.equal((await call("bob","draft","submit_provider_evidence",{...arg,facts:{...arg.facts,email:"private@example.org"}},true)).status,422);
+  const result=await call("bob","draft","submit_provider_evidence",arg);assert.equal(result.actor,"bob");assert.equal(result.verification,"caller_asserted");assert.equal(result.facts.unpaidInvoiceMinor,"999999999999999999");assert.equal(result.authority,"none");
+  assert.deepEqual(await call("bob","draft","submit_provider_evidence",{...arg,facts:{currency:"AUD",unpaidInvoiceMinor:"999999999999999999",subscriptionCount:2,customerState:"present",environment:"sandbox"}}),result);
+  assert.equal((await call("bob","draft","submit_provider_evidence",{...arg,facts:{...arg.facts,subscriptionCount:3}},true)).status,409);
+  const blocked=await call("bob","draft","submit_provider_evidence",{...arg,requestId:randomUUID(),status:"blocked",facts:{reason:"ambiguous_company"}});assert.equal(blocked.status,"blocked");
+  const genericId=randomUUID();await call("alice","draft","create_workspace_draft",{companyId:"one",kind:"internal",requestId:genericId,evidence:"private task",fields:{title:"Generic",state:"Open"}});
+  assert.equal((await call("alice","draft","request_provider_evidence",{companyId:"one",source:"stripe_billing",requestId:genericId},true)).status,409);
+  assert.equal((await list("reader")).records.length,3);assert.equal((await list("foreign","two")).records.length,0);
+  await send("alice","/archive/one",{id:referral.recordId});assert.equal((await call("bob","draft","submit_provider_evidence",{...arg,requestId:randomUUID()},true)).status,404);
+  assert.deepEqual(await call("bob","draft","submit_provider_evidence",arg),result);
+  await mf.dispose();mf=open();assert.equal((await list("alice")).records.length,3);
+  await grant("bob","one",false,false,1);
+  assert.equal((await call("bob","draft","submit_provider_evidence",arg,true)).status,404);
+  console.log("PASS "+n+" Workerd provider evidence HTTP cases");
+ }finally{await mf.dispose();await rm(path,{recursive:true,force:true})}
+});

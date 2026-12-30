@@ -6,6 +6,7 @@ import {signingRecords,serveSigning,documentIndexRecords,serveDocumentIndex} fro
 import {billingStore,billingConfigured,serveBilling,serveBillingWebhook,serveBankAccounts,receivingConfigured} from "./billing.mjs";
 import {profileSettings,serveProfileSettings} from "./company-profile.mjs";
 import {workspaceMcpModes,workspaceMcpConfig,workspaceMcpGrant,workspaceMcpAllowed,workspaceMcpDraft,serveWorkspaceMcp} from "./mcp-workspace.mjs";
+import {providerEvidence} from "./provider-evidence.mjs";
 import { readInternalData } from "./internal-data.mjs";
 import { securitiesLedger } from "./securities-ledger.mjs";
 import { directory,validCompanyConfig } from "./companies.mjs";
@@ -131,6 +132,7 @@ export class CompanyBook extends DurableObject {
   workspaceMcpGrant(actor,command=null){return workspaceMcpGrant(this.ctx.storage,this.companyEnv(),actor,command);}
   workspaceMcpAllowed(actor,mode){return workspaceMcpAllowed(this.ctx.storage,this.companyEnv(),actor,mode);}
   workspaceMcpDraft(actor,args){return workspaceMcpDraft(this.ctx.storage,this.companyEnv(),actor,args);}
+  providerEvidence(actor,op,args){return providerEvidence(this.ctx.storage,this.companyEnv(),actor,op,args,workspaceMcpAllowed,workspaceMcpDraft);}
 
   configureCompany(meta) {
     if(!validCompanyConfig(meta))throw Error("Invalid company configuration");

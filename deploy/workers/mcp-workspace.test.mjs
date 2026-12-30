@@ -27,8 +27,8 @@ test("scoped MCP SDK grants, real company membership, idempotent draft receipt, 
    for(const token of [browser,write,await sign("legacy-read"),await sign(["scope-read","cap"]),""])assert.equal((await rpc("/mcp/workspace",token)).status,403);
    assert.equal((await rpc("/mcp/workspace-draft",read)).status,403);
    const reader=await connect("/mcp/workspace",read), writer=await connect("/mcp/workspace-draft",write);
-   assert.equal((await reader.listTools()).tools.length,12);
-   assert.deepEqual((await writer.listTools()).tools.map(t=>t.name),["create_workspace_draft","update_workspace_draft"]);
+   assert.equal((await reader.listTools()).tools.length,13);
+   assert.deepEqual((await writer.listTools()).tools.map(t=>t.name),["create_workspace_draft","request_provider_evidence","submit_provider_evidence","update_workspace_draft"]);
    assert.equal((await call(reader,"workspace_status",{companyId:base})).isError,true);
    const status=await (await send("developer")).json();assert.equal(status.grant.read,false);assert.deepEqual(status.configured,{read:true,draft:true});
    const action=grant(true,true);const g=await send("developer",action);assert.equal(g.status,200);const saved=await g.json();assert.equal(saved.grant.revision,1);
@@ -38,6 +38,10 @@ test("scoped MCP SDK grants, real company membership, idempotent draft receipt, 
    assert.equal((await send("developer",{...grant(true,true,1),subject:"owner-b"})).status,422);
    assert.equal((await send("developer",undefined,read)).status,403);
    assert.equal(data(await call(reader,"workspace_status",{companyId:base})).companyId,base);
+   const initialEvidence=data(await call(reader,"read_provider_evidence",{companyId:base,offset:0,limit:10}));assert.equal(initialEvidence.requirements.stripe_billing.directBinding,"not_configured");
+   const referral=data(await call(writer,"request_provider_evidence",{companyId:base,source:"stripe_billing",requestId:crypto.randomUUID()}));assert.equal(referral.kind,"request");
+   const observed=data(await call(writer,"submit_provider_evidence",{companyId:base,requestRecordId:referral.recordId,requestId:crypto.randomUUID(),status:"observed",observedAt:new Date().toISOString(),evidenceRef:"artifact:"+crypto.randomUUID(),facts:{environment:"sandbox",customerState:"present",subscriptionCount:1,unpaidInvoiceMinor:"1234",currency:"AUD"}}));assert.equal(observed.authority,"none");assert.equal(observed.verification,"caller_asserted");
+   assert.equal(data(await call(reader,"read_provider_evidence",{companyId:base,offset:0,limit:10})).records.length,2);
    const reg=data(await call(reader,"read_securities_register",{companyId:base}));assert.equal(reg.counts.lots,0);assert.equal(reg.reconciliation.internalConsistent,true);assert.equal(Object.hasOwn(reg.reconciliation,"errors"),false);
    const other=(await (await send("companies",{op:"create",requestId:crypto.randomUUID(),name:"Other company",country:"AU",currency:"AUD"})).json()).company.id;
    const prefix="company/"+other+"/";
