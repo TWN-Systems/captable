@@ -54,7 +54,7 @@ function Content({ data }) {
   if (route === "captable") return <SecuritiesRegister section="holdings" company={data} legacyOwnership={<Ownership/>}/>;
   if (!route || route === "fundraise/planning")
     return <FinanceWorkspace companyName={data.name} currency={data.currency} publicId="company" title={route?"Funding & valuation":"Business overview"} />;
-  if (route === "au-esop") return <AuEsop />;
+  if (route === "au-esop") return <AuEsop company={data} />;
   if(route==="3921"||route==="409a")return <USEquity kind={route} company={data}/>;
   if (route === "new") return <NewCompany company={data}/>;
   if(route==="internal")return <InternalData/>;
@@ -63,7 +63,12 @@ function Content({ data }) {
   if (route === "audits") return <AuditPage/>;
   if (["settings/team","settings/company","settings/billing"].includes(route)) return <SettingsPage kind={route.split("/").pop()} company={data}/>;
   const ledgerSections={"stakeholders":"stakeholders","share-classes":"share-classes","equity-plans":"equity-plans","securities/shares":"shares","securities/options":"options","securities/transactions":"transactions"};
-  if(Object.hasOwn(ledgerSections,route))return <SecuritiesRegister key={route} section={ledgerSections[route]} company={data} drafts={data.memberPolicy!=="viewer"&&<Module key={route} kind={modules[route]} company={data}/>}/>;
+  if(Object.hasOwn(ledgerSections,route)){
+    const query=new URLSearchParams(location.search), canPlan=["owner","editor"].includes(data.memberPolicy);
+    const auOptions=route==="securities/options"&&query.get("context")==="au-esop";
+    const initialTab=canPlan&&query.get("view")==="planning"?"drafts":"register";
+    return <SecuritiesRegister key={route} section={ledgerSections[route]} company={data} initialTab={initialTab} auOptions={auOptions} drafts={canPlan&&<Module key={route} kind={modules[route]} company={data} embedded/>}/>;
+  }
   if (Object.hasOwn(modules,route)&&data.memberPolicy==="viewer"&&route!=="documents/data-rooms")return <EmptyState title="Restricted planning records" subtitle="Your company role does not include access to private drafts."/>;
   if (Object.hasOwn(modules,route)) return <Module key={route} kind={modules[route]} company={data}/>;
   const label = route.split("/").pop().replaceAll("-", " ");
